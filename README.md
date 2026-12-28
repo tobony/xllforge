@@ -15,12 +15,14 @@ Early development; nothing is released yet.
 
 | Part | State |
 |---|---|
-| Unit tests, layout checks for both targets | Run on any OS |
-| Undecorated export names, x64 and x86 | Checked with `lld-link` only, see [ABI notes](docs/ABI-NOTES.md) |
-| Mock host tests | Written, not yet run on Windows |
-| Tests in real Excel | Written, not yet run |
-| `#[xl_fn]` macro | Planned |
-| Signing and GitHub releases | Written, not yet run |
+| Unit tests, layout checks for both targets | Pass in CI |
+| Undecorated export names, x64 and x86 | Measured with MSVC `link.exe`, see [ABI notes](docs/ABI-NOTES.md) |
+| Mock host tests, x64 and x86 | Pass in CI |
+| Real Excel, 64-bit (Excel 2021) | Pass, 13 of 13 |
+| Real Excel, 32-bit | Not tested yet; the x86 build is covered by the mock host only |
+| `#[xl_fn]` macro | Done |
+| Packaging and signing | Work with a self-signed test certificate; no trusted certificate yet |
+| GitHub release workflow | Written, not yet run |
 
 ## Quick start
 
