@@ -108,6 +108,41 @@ unsafe fn reference(arg: LPXLOPER12) -> LPXLOPER12 {
     })
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn IsDebuggerPresent() -> i32;
+    fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> *mut std::ffi::c_void;
+    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+}
+
+/// Whether a debugger or a viewer such as DebugView receives debug output.
+fn listener() -> bool {
+    #[cfg(windows)]
+    {
+        const NAME: [u16; 13] = {
+            let (text, mut units, mut i) = (*b"DBWIN_BUFFER\0", [0; 13], 0);
+            while i < 13 {
+                units[i] = text[i] as u16;
+                i += 1;
+            }
+            units
+        };
+        // SAFETY: the name is NUL-terminated and the handle is closed once.
+        unsafe {
+            if IsDebuggerPresent() != 0 {
+                return true;
+            }
+            let buffer = OpenFileMappingW(4, 0, NAME.as_ptr());
+            if !buffer.is_null() {
+                CloseHandle(buffer);
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn nanoseconds(mut step: impl FnMut()) -> u128 {
     const RUNS: u32 = 2000;
     let start = Instant::now();
@@ -125,7 +160,7 @@ export_fn! {
         addin::auto_open(|| vec![
             spec("p_who", "P.WHO", "Q"),
             spec("p_who", "P.WHO.SAFE", "Q$"),
-            spec("p_who", "P.WHO.MACRO", "Q#"),
+            spec("p_who_macro", "P.WHO.MACRO", "Q#"),
             spec("p_who_block", "P.WHO.BLOCK", "QK%$"),
             spec("p_ref", "P.REF", "QU"),
             spec("p_ref", "P.REF.SAFE", "QU$"),
@@ -149,6 +184,9 @@ export_fn! {
     }
 
     fn p_who() -> LPXLOPER12 { who() }
+
+    // Registering one procedure both with and without `#` makes all its names fail.
+    fn p_who_macro() -> LPXLOPER12 { who() }
 
     fn p_zero() -> LPXLOPER12 {
         ZERO.fetch_add(1, Ordering::SeqCst);
@@ -199,10 +237,13 @@ export_fn! {
             let debug = nanoseconds(|| {
                 sys::debug_output("xllforge: XF.SAFEDIV, [Book1]Sheet1!A1: cannot divide 1 by 0");
             });
+            let listener = nanoseconds(|| {
+                std::hint::black_box(listener());
+            });
             let clock = nanoseconds(|| {
                 std::hint::black_box(std::time::SystemTime::now());
             });
-            Ok(format!("ns: caller={caller} caller+name={name} debug_output={debug} clock={clock}"))
+            Ok(format!("ns: caller={caller} caller+name={name} debug_output={debug} listener check={listener} clock={clock}"))
         })
     }
 }
