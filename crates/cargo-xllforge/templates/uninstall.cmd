@@ -1,8 +1,8 @@
 @echo off
 rem Double-click to uninstall.
-setlocal
 set "PSModulePath="
-rem Leave this folder, so that it can be deleted.
+rem Leave this folder, so that it can be deleted. Without setlocal, because cmd would
+rem return to the deleted folder at the end.
 cd /d "%SystemRoot%"
 rem One block, because cmd cannot read on after this file has been deleted.
 (
