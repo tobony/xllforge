@@ -49,25 +49,22 @@ pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
         ));
     }
 
-    let fast = is_fast(&params, &ret);
-    let type_text = type_text(fast, params.len(), options.thread_safe);
-    if type_text.len() > MAX_TEXT {
-        let excess = type_text.len() - MAX_TEXT;
-        return Err(Error::new(
-            params[params.len() - excess].name.span(),
-            format!(
-                "too many parameters: Excel allows {} here",
-                params.len() - excess
-            ),
-        ));
-    }
+    let abi = match options.broadcast {
+        Some(span) => {
+            check_broadcast(&params, &ret, span)?;
+            Abi::Broadcast
+        }
+        None => Abi::of(&params, &ret),
+    };
+    let type_text = type_text(&abi, params.len(), options.thread_safe);
+    check_type_text(&type_text, &params)?;
 
     let arg_help = arg_help(&options, &params)?;
     let arg_names = arg_names(&params);
     let category = options.category.iter();
     let help = options.help.iter();
     let procedure_text = procedure.to_string();
-    let thunk = thunk(name, &procedure, &params, &ret, fast);
+    let thunk = thunk(name, &procedure, &params, &ret, &abi);
     let vis = &function.vis;
     let cfg: Vec<_> = function
         .attrs
@@ -106,28 +103,82 @@ pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
     })
 }
 
+/// How the exported function passes its values.
+enum Abi {
+    /// Numbers by value and matrices as blocks.
+    Fast { params: Vec<Fast>, ret: Fast },
+    /// Pointers to `XLOPER12`.
+    Oper,
+    /// Like `Oper`, applied to every cell.
+    Broadcast,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fast {
+    Number,
+    Matrix,
+}
+
+impl Fast {
+    fn of(ty: &Type) -> Option<Self> {
+        if is_path(ty, "f64") {
+            Some(Self::Number)
+        } else if is_matrix(ty) {
+            Some(Self::Matrix)
+        } else {
+            None
+        }
+    }
+
+    fn code(self) -> &'static str {
+        match self {
+            Self::Number => "B",
+            Self::Matrix => "K%",
+        }
+    }
+}
+
+impl Abi {
+    /// One type without a fast form makes everything `Q`.
+    fn of(params: &[Param], ret: &Type) -> Self {
+        let params: Option<Vec<_>> = params.iter().map(|p| Fast::of(&p.ty)).collect();
+        match (params, Fast::of(ret)) {
+            (Some(params), Some(ret)) => Self::Fast { params, ret },
+            _ => Self::Oper,
+        }
+    }
+}
+
 /// The exported function. Its signature must agree with [`type_text`].
-fn thunk(name: &Ident, procedure: &Ident, params: &[Param], ret: &Type, fast: bool) -> TokenStream {
+fn thunk(name: &Ident, procedure: &Ident, params: &[Param], ret: &Type, abi: &Abi) -> TokenStream {
     // Own names, so that a parameter cannot shadow the function.
     let args: Vec<_> = (0..params.len())
         .map(|i| format_ident!("__xl_arg{i}"))
         .collect();
-    if fast {
+    let types = params.iter().map(|p| &p.ty);
+    let unsafety = quote! {
+        /// # Safety
+        /// Called by Excel with valid arguments.
+        unsafe
+    };
+    if let Abi::Fast { params, ret } = abi {
+        return fast_thunk(name, procedure, &args, params, *ret, &unsafety);
+    }
+    if let Abi::Broadcast = abi {
+        let call = quote!(#name(#(#args),*));
+        let call = match Fast::of(ret) {
+            Some(_) => quote!(::core::result::Result::Ok(#call)),
+            None => call,
+        };
         return quote! {
-            fn #procedure(#(#args: f64),*) -> f64 {
-                ::xllforge::boundary::number(|| #name(#(#args),*))
+            #unsafety fn #procedure(#(#args: ::xllforge::LPXLOPER12),*) -> ::xllforge::LPXLOPER12 {
+                // SAFETY: Excel keeps its arguments valid during the call.
+                unsafe { ::xllforge::boundary::broadcast([#(#args),*], |[#(#args),*]| #call) }
             }
         };
     }
-    let types = params.iter().map(|p| &p.ty);
     // Only a function that receives pointers is unsafe to call.
-    let unsafety = (!params.is_empty()).then(|| {
-        quote! {
-            /// # Safety
-            /// Called by Excel with valid arguments.
-            unsafe
-        }
-    });
+    let unsafety = (!params.is_empty()).then_some(unsafety);
     quote! {
         #unsafety fn #procedure(#(#args: ::xllforge::LPXLOPER12),*) -> ::xllforge::LPXLOPER12 {
             ::xllforge::boundary::value::<#ret>(|| {
@@ -141,17 +192,114 @@ fn thunk(name: &Ident, procedure: &Ident, params: &[Param], ret: &Type, fast: bo
     }
 }
 
-/// Doubles are passed by value only when nothing else is involved.
-fn is_fast(params: &[Param], ret: &Type) -> bool {
-    is_path(ret, "f64") && params.iter().all(|p| is_path(&p.ty, "f64"))
+/// The exported function for [`Abi::Fast`].
+fn fast_thunk(
+    name: &Ident,
+    procedure: &Ident,
+    args: &[Ident],
+    params: &[Fast],
+    ret: Fast,
+    unsafety: &TokenStream,
+) -> TokenStream {
+    let types = params.iter().map(|p| match p {
+        Fast::Number => quote!(f64),
+        Fast::Matrix => quote!(*const ::xllforge::FP12),
+    });
+    let matrices: Vec<_> = args
+        .iter()
+        .zip(params)
+        .filter(|(_, p)| **p == Fast::Matrix)
+        .map(|(arg, _)| arg)
+        .collect();
+    // Only a function that receives pointers is unsafe to call.
+    let unsafety = (!matrices.is_empty()).then_some(unsafety);
+    let body = quote! {
+        #(
+            // SAFETY: Excel keeps its arguments valid during the call.
+            let #matrices = unsafe { ::xllforge::boundary::matrix_arg(#matrices) }?;
+        )*
+        ::core::result::Result::Ok(#name(#(#args),*))
+    };
+    let (result, body) = match ret {
+        Fast::Number if matrices.is_empty() => (
+            quote!(f64),
+            quote!(::xllforge::boundary::number(|| #name(#(#args),*))),
+        ),
+        Fast::Number => (
+            quote!(f64),
+            quote! {
+                ::xllforge::boundary::number(|| {
+                    let result: ::core::result::Result<f64, ::xllforge::XlError> = (|| { #body })();
+                    result.unwrap_or(f64::NAN)
+                })
+            },
+        ),
+        Fast::Matrix => (
+            quote!(*mut ::xllforge::FP12),
+            quote!(::xllforge::boundary::matrix(|| { #body })),
+        ),
+    };
+    quote! {
+        #unsafety fn #procedure(#(#args: #types),*) -> #result { #body }
+    }
 }
 
-fn type_text(fast: bool, params: usize, thread_safe: bool) -> String {
-    let mut text = if fast { "B" } else { "Q" }.repeat(params + 1);
+/// `broadcast` works on numbers only.
+fn check_broadcast(params: &[Param], ret: &Type, span: Span) -> Result<()> {
+    if params.is_empty() {
+        return Err(Error::new(span, "`broadcast` needs at least one parameter"));
+    }
+    if let Some(other) = params.iter().find(|p| !is_path(&p.ty, "f64")) {
+        return Err(Error::new(
+            other.ty.span(),
+            "with `broadcast`, every parameter must be `f64`",
+        ));
+    }
+    let is_result = matches!(ungroup(ret), Type::Path(ty)
+        if ty.path.segments.last().is_some_and(|s| s.ident == "Result"));
+    if is_path(ret, "f64") || is_result {
+        return Ok(());
+    }
+    Err(Error::new(
+        ret.span(),
+        "with `broadcast`, the result must be `f64` or `Result<f64, XlError>`",
+    ))
+}
+
+fn type_text(abi: &Abi, params: usize, thread_safe: bool) -> String {
+    let mut text = match abi {
+        Abi::Fast { params, ret } => std::iter::once(ret)
+            .chain(params)
+            .map(|p| p.code())
+            .collect(),
+        Abi::Oper | Abi::Broadcast => "Q".repeat(params + 1),
+    };
     if thread_safe {
         text.push('$');
     }
     text
+}
+
+/// Reports the first parameter that does not fit.
+fn check_type_text(text: &str, params: &[Param]) -> Result<()> {
+    if text.len() <= MAX_TEXT {
+        return Ok(());
+    }
+    // Drop codes from the end; only `K%` has two characters.
+    let codes = text.trim_end_matches('$');
+    let mut excess = text.len() - MAX_TEXT;
+    let mut fitting = params.len();
+    for code in codes.split_inclusive(|c| c != 'K').rev() {
+        if excess == 0 {
+            break;
+        }
+        excess = excess.saturating_sub(code.len());
+        fitting -= 1;
+    }
+    Err(Error::new(
+        params[fitting].name.span(),
+        format!("too many parameters: Excel allows {fitting} here"),
+    ))
 }
 
 /// Names for the Function Wizard; optional ones are shown in brackets.
@@ -283,6 +431,19 @@ fn is_path(ty: &Type, name: &str) -> bool {
     matches!(ungroup(ty), Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident(name))
 }
 
+/// `XlMatrix`, alone or as `xllforge::XlMatrix`. If it is another type of that
+/// name, the thunk does not compile.
+fn is_matrix(ty: &Type) -> bool {
+    let Type::Path(ty) = ungroup(ty) else {
+        return false;
+    };
+    let mut names = ty.path.segments.iter().rev().map(|s| &s.ident);
+    ty.qself.is_none()
+        && names.next().is_some_and(|name| name == "XlMatrix")
+        && names.next().is_none_or(|name| name == "xllforge")
+        && names.next().is_none()
+}
+
 /// Removes parentheses and the invisible groups that `macro_rules!` adds.
 fn ungroup(mut ty: &Type) -> &Type {
     loop {
@@ -304,7 +465,7 @@ mod tests {
 
     fn text_of(item: TokenStream) -> String {
         let (params, ret) = parse(item);
-        type_text(is_fast(&params, &ret), params.len(), false)
+        type_text(&Abi::of(&params, &ret), params.len(), false)
     }
 
     fn error(options: TokenStream, item: TokenStream) -> String {
@@ -384,8 +545,70 @@ mod tests {
             )),
             "Q"
         );
-        assert_eq!(type_text(true, 2, true), "BBB$");
-        assert_eq!(type_text(false, 0, true), "Q$");
+        assert_eq!(type_text(&Abi::Oper, 0, true), "Q$");
+    }
+
+    #[test]
+    fn matrix_type_texts() {
+        assert_eq!(
+            text_of(quote!(
+                fn f(a: XlMatrix, k: f64) -> xllforge::XlMatrix {
+                    a
+                }
+            )),
+            "K%K%B"
+        );
+        assert_eq!(
+            text_of(quote!(
+                fn f(a: ::xllforge::XlMatrix) -> f64 {
+                    0.0
+                }
+            )),
+            "BK%"
+        );
+        assert_eq!(
+            text_of(quote!(
+                fn f(a: other::XlMatrix) -> f64 {
+                    0.0
+                }
+            )),
+            "QQ"
+        );
+        assert_eq!(
+            text_of(quote!(
+                fn f(a: XlMatrix, b: String) -> f64 {
+                    0.0
+                }
+            )),
+            "QQQ"
+        );
+        assert_eq!(
+            text_of(quote!(
+                fn f(a: XlMatrix) -> Result<XlMatrix, XlError> {
+                    a
+                }
+            )),
+            "QQ"
+        );
+    }
+
+    #[test]
+    fn broadcast_thunk() {
+        let item = quote!(
+            fn f(a: f64, b: f64) -> f64 {
+                a
+            }
+        );
+        let text = expanded(quote!(broadcast, thread_safe), item);
+        assert!(text.contains(r#".type_text("QQQ$")"#), "{text}");
+        assert!(text.contains("Ok(f(__xl_arg0,__xl_arg1))"), "{text}");
+        let item = quote!(
+            fn f(a: f64) -> Result<f64, XlError> {
+                Ok(a)
+            }
+        );
+        let text = expanded(quote!(broadcast), item);
+        assert!(text.contains("|[__xl_arg0]|f(__xl_arg0)"), "{text}");
     }
 
     #[test]
@@ -439,6 +662,12 @@ mod tests {
         assert!(error(quote!(), item(255)).contains("Excel allows 254"));
         assert!(expand(quote!(thread_safe), item(253)).is_ok());
         assert!(error(quote!(thread_safe), item(260)).contains("Excel allows 253"));
+        let matrices = |n: usize| {
+            let params = (0..n).map(|i| format_ident!("p{i}"));
+            quote!(fn many(#(#params: XlMatrix),*) -> f64 { 0.0 })
+        };
+        assert!(expand(quote!(), matrices(127)).is_ok());
+        assert!(error(quote!(), matrices(130)).contains("Excel allows 127"));
         assert!(expand(quote!(args(p244 = "x")), item(250)).is_ok());
         assert!(error(quote!(args(p245 = "x")), item(250)).contains("first 245"));
     }

@@ -16,6 +16,8 @@ pub struct Options {
     pub category: Option<LitStr>,
     pub help: Option<LitStr>,
     pub thread_safe: bool,
+    /// Where `broadcast` was given.
+    pub broadcast: Option<Span>,
     pub args: Vec<(Ident, LitStr)>,
 }
 
@@ -36,6 +38,7 @@ impl Options {
                 "category" => options.category = Some(text(&meta)?),
                 "help" => options.help = Some(text(&meta)?),
                 "thread_safe" => options.thread_safe = true,
+                "broadcast" => options.broadcast = Some(key.span()),
                 "args" => meta.parse_nested_meta(|arg| {
                     let Some(name) = arg.path.get_ident().cloned() else {
                         return Err(arg.error("expected a parameter name"));
@@ -49,7 +52,7 @@ impl Options {
                 _ => {
                     return Err(meta.error(
                         "unknown option; expected `name`, `export`, `category`, `help`, \
-                         `thread_safe` or `args(...)`",
+                         `thread_safe`, `broadcast` or `args(...)`",
                     ))
                 }
             }
@@ -154,7 +157,7 @@ mod tests {
     #[test]
     fn all_options() {
         let options = Options::parse(quote! {
-            name = "XF.ADD", category = "Math", help = "Adds", thread_safe,
+            name = "XF.ADD", category = "Math", help = "Adds", thread_safe, broadcast,
             args(a = "first", type = "second"), export = "my_add",
         })
         .unwrap();
@@ -162,12 +165,13 @@ mod tests {
         assert_eq!(options.category.unwrap().value(), "Math");
         assert_eq!(options.help.unwrap().value(), "Adds");
         assert_eq!(options.export.unwrap().value(), "my_add");
-        assert!(options.thread_safe);
+        assert!(options.thread_safe && options.broadcast.is_some());
         assert_eq!(options.args[1].0, "type");
         assert_eq!(options.args[1].1.value(), "second");
 
         let none = Options::parse(TokenStream::new()).unwrap();
         assert!(none.name.is_none() && !none.thread_safe && none.args.is_empty());
+        assert!(none.broadcast.is_none());
     }
 
     #[test]

@@ -15,7 +15,8 @@ use proc_macro::TokenStream;
 /// ```
 ///
 /// All options are optional. `export = "xf_add"` sets the name of the exported
-/// procedure. List the function in `addin!` to register it.
+/// procedure. `broadcast` lets a function of `f64` accept ranges and applies it to
+/// every cell. List the function in `addin!` to register it.
 #[proc_macro_attribute]
 pub fn xl_fn(options: TokenStream, item: TokenStream) -> TokenStream {
     let item = proc_macro2::TokenStream::from(item);

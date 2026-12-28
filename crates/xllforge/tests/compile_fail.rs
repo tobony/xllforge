@@ -87,6 +87,24 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "4:4",
         "cell reference",
     ),
+    (
+        "broadcast_parameter",
+        "#[xl_fn(broadcast)]\nfn f(a: f64, b: i32) -> f64 { a }",
+        "4:17",
+        "every parameter must be `f64`",
+    ),
+    (
+        "broadcast_result",
+        "#[xl_fn(broadcast)]\nfn f(a: f64) -> bool { true }",
+        "4:17",
+        "the result must be `f64`",
+    ),
+    (
+        "broadcast_nothing",
+        "#[xl_fn(broadcast)]\nfn f() -> f64 { 0.0 }",
+        "3:9",
+        "at least one parameter",
+    ),
     // Reported by the compiler through the trait bounds.
     (
         "argument_type",
