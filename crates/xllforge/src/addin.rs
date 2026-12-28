@@ -202,9 +202,7 @@ macro_rules! addin {
     ) => {
         $crate::addin! {
             @entry name: $name,
-            specs {
-                $($(#[$attr])* specs.push(<$($function)::+ as $crate::XlFunction>::spec());)*
-            }
+            [$($(#[$attr])* <$($function)::+ as $crate::XlFunction>::spec()),*]
             $(, $($option)*)?
         }
     };
@@ -215,13 +213,13 @@ macro_rules! addin {
     ) => {
         $crate::addin! {
             @entry name: $name,
-            specs { $(specs.push($function);)* }
+            [$($function),*]
             $(, $($option)*)?
         }
     };
     (
         @entry name: $name:expr,
-        $specs:ident { $($push:tt)* }
+        [$($specs:tt)*]
         $(, diagnostics: $prefix:expr)?
         $(, error_log: $capacity:expr)?
         $(, async_workers: $workers:expr)?
@@ -237,11 +235,10 @@ macro_rules! addin {
                 $($crate::errors::set_capacity($capacity);)?
                 $crate::addin!(@async_options $($workers)?; $($queue)?);
                 $crate::addin::auto_open(|| {
-                    #[allow(unused_mut)]
-                    let mut $specs = ::std::vec::Vec::<$crate::FunctionSpec>::new();
-                    $($push)*
-                    $($specs.extend($crate::diagnostics::specs($prefix, $name));)?
-                    $specs
+                    ::std::vec![$($specs)*]
+                        .into_iter()
+                        $(.chain($crate::diagnostics::specs($prefix, $name)))?
+                        .collect()
                 })
             }
 
