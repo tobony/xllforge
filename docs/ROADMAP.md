@@ -10,10 +10,10 @@
 - **Trusted code signing.** Needs a certificate. Packaging and signing are
   proven with a self-signed test certificate only.
 
-## Proposed next features
+## Planned features
 
-These are proposals, not commitments. Order is by expected value for add-in
-authors.
+Decided on 2026-12-29: implement in this order, one at a time. Mark each item
+**Done** here when it is verified on Windows.
 
 1. **`cargo xllforge` build tool and version resource.** Today the `xtask`
    commands only work inside this repository, so other projects rename the DLL
@@ -38,7 +38,11 @@ authors.
    file that the free Excel-DNA IntelliSense add-in reads, so tooltips appear
    in the cell. Confirm the file format before implementing.
 
+6. **Async worksheet functions.** Run a slow function on a worker thread and
+   deliver the result with `xlAsyncReturn`, so Excel stays responsive.
+7. **RTD (real-time data).** Push live updates into cells through Excel's
+   RTD mechanism.
+
 ## Out of scope
 
-Async functions, RTD, ribbon and task panes, object handles. See
-[DESIGN.md](DESIGN.md).
+Ribbon and task panes, object handles. See [DESIGN.md](DESIGN.md).

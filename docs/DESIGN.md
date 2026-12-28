@@ -2,7 +2,10 @@
 
 xllforge builds native Excel XLL add-ins in Rust. Scope: synchronous worksheet
 functions (UDFs) for 32-bit and 64-bit desktop Excel on Windows, MSVC targets.
-Out of scope: async UDFs, RTD, ribbon, task panes, object handles.
+Async UDFs and RTD were added to the plan on 2026-12-29 (see
+`docs/ROADMAP.md`); each must stay an opt-in Cargo feature so the default
+build keeps the small synchronous core. Out of scope: ribbon, task panes,
+object handles.
 
 Guiding rule: keep it small enough for one maintainer. All `unsafe` lives in
 `xllforge-sys` and in clearly marked boundary modules of `xllforge`. User
