@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write # create the GitHub Release
+    env:
+      # Secrets cannot be used in `if:`, so expose only whether they exist.
+      HAS_CERTIFICATE: ${{ secrets.SIGNING_PFX_BASE64 != '' && secrets.SIGNING_PFX_PASSWORD != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Tag matches the crate version
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -eq 'xllforge' | Select-Object -ExpandProperty version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "tag $env:GITHUB_REF_NAME does not match version $version"
+          }
+      - name: Unit tests
+        run: cargo test --workspace
+      - name: Mock host test
+        run: cargo xtask mock-test --release --target all
+      - name: Package
+        run: cargo xtask package
+      - name: Sign
+        if: env.HAS_CERTIFICATE == 'true'
+        env:
+          PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          XLLFORGE_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            cargo xtask sign --pfx $pfx
+            if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
+          }
+          finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+      # Signing changed the XLLs, so the zips and checksums must be redone.
+      - name: Package signed files
+        if: env.HAS_CERTIFICATE == 'true'
+        run: cargo xtask package --no-build
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem dist -Filter *.zip | ForEach-Object FullName) + 'dist/SHA256SUMS'
+          gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes

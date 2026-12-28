@@ -1,0 +1,90 @@
+# Testing
+
+Four layers, from fastest to most realistic. A failure in one makes the later ones
+pointless, so run them in order.
+
+| Layer | Needs | Finds |
+|---|---|---|
+| 1. Unit tests | Any OS | Wrong conversions, type texts, parsing |
+| 2. Target checks | Any OS | Wrong struct layouts on x64 or x86 |
+| 3. Mock host | Windows | Missing exports, wrong calling convention, leaks, escaping panics |
+| 4. Real Excel | Windows and Excel | Wrong assumptions about Excel |
+
+## 1. Unit tests
+
+```text
+cargo test --workspace
+```
+
+## 2. Target checks
+
+The layout assertions run at compile time, so no Windows linker is needed.
+
+```text
+cargo check --workspace --target x86_64-pc-windows-msvc
+cargo check --workspace --target i686-pc-windows-msvc
+```
+
+## 3. Mock host
+
+```text
+cargo xtask mock-test [--release] [--target x64|x86|all]
+```
+
+This builds the hello add-in and `xll-mock-host`, runs the host and compares its
+output. 64-bit Windows runs both targets.
+
+`xll-mock-host` is a small fake Excel. It exports `MdCallBack12`, loads the XLL,
+calls `xlAutoOpen` and then the functions named on the command line:
+
+```text
+xll-mock-host hello.xll --call XF.ADD 2 3 --call XF.SUM "[1,2;3,4]" --close
+```
+
+The command line and the basic events are specified in [DESIGN.md](DESIGN.md).
+Details beyond that contract:
+
+- `free` carries the running total of `xlAutoFree12` calls.
+- `leaks` is always the last event of a completed run. `count` is host memory the
+  add-in never passed to `xlFree`; `registered` is functions still registered.
+- `unregister` reports each `xlfUnregister`. `unhandled` reports a callback the host
+  does not implement; the add-in gets `xlretInvXlfn`.
+- `error` makes the exit code 1; the remaining calls still run. Wrong usage exits
+  with 2 before anything is loaded.
+- Arguments left out arrive as missing. In arrays, an empty cell is an empty value.
+- A null result pointer and a NaN or infinite `B` result show as `#NUM!`.
+
+The host is stricter than Excel in two ways: freeing foreign memory is an error, and
+it marks strings it returns with `xlbitXLFree`, which Excel does not do.
+
+Passing here does not prove that Excel agrees. The host encodes our understanding of
+Excel, which is why layer 4 exists.
+
+## 4. Real Excel
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-e2e\run.ps1 -XllPath dist\win-x64\xllforge-hello.xll
+```
+
+Add `-Visible` to watch. The XLL must match the bitness of Excel, not of Windows.
+
+The script starts its own Excel process and only ever closes that one. It needs an
+interactive session in which Excel has been started and activated once. The last line
+of output is a JSON summary, and the exit code is 0 only if everything passed.
+
+It uses `Range.Formula2`, so it needs an Excel version with dynamic arrays.
+
+## Everything on a Windows VM
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\vm-build.ps1 -Excel
+```
+
+This pulls, builds both targets, checks exports and runs layer 3. With `-Excel` it
+also runs layer 4 with the XLL that matches the installed Office. `-NoPull` tests the
+working tree as it is.
+
+## CI
+
+`.github/workflows/ci.yml` runs formatting, Clippy and layers 1 to 3 for both targets.
+Layer 4 is manual, because GitHub's runners have no Excel.

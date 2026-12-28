@@ -66,14 +66,15 @@ impl Value {
     /// Reads a value an add-in handed to the host. The ownership bits are ignored.
     ///
     /// # Safety
-    /// `p` must be null or point to an initialised XLOPER12 whose string or
-    /// array payload is valid for reads.
+    /// `p` must be null or point to an initialised XLOPER12 (of any alignment)
+    /// whose string or array payload is valid for reads.
     pub unsafe fn read(p: *const Xloper12) -> Result<Value, String> {
         if p.is_null() {
             return Err("null XLOPER12 pointer".into());
         }
-        // SAFETY: the caller guarantees an initialised XLOPER12.
-        let op = unsafe { *p };
+        // SAFETY: the caller guarantees an initialised XLOPER12. 32-bit code may
+        // place one on the stack with 4-byte alignment only.
+        let op = unsafe { p.read_unaligned() };
         // SAFETY (each union read below): `xltype` names the active member, and
         // every bit pattern is valid for the plain integer/float/pointer members.
         Ok(match op.xltype & XLTYPE_MASK {

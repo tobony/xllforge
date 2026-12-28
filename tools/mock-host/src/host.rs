@@ -94,7 +94,7 @@ impl Host {
             self.allocations.insert(address, owned);
         }
         // SAFETY: `res` is valid for writes per this function's contract.
-        unsafe { res.write(oper) };
+        unsafe { res.write_unaligned(oper) };
     }
 
     /// `xlFree`: releases the payload and nulls the pointer, as Excel does.
@@ -105,24 +105,20 @@ impl Host {
         if p.is_null() {
             return;
         }
-        // SAFETY: valid per this function's contract.
-        let op = unsafe { &mut *p };
-        let Some(address) = payload(op).filter(|a| *a != 0) else {
+        // SAFETY: readable per this function's contract; see `Value::read` for
+        // the alignment.
+        let mut op = unsafe { p.read_unaligned() };
+        let Some(address) = payload(&op).filter(|a| *a != 0) else {
             return;
         };
         if self.allocations.remove(&address).is_none() {
             self.error("xlFree called on memory the host does not own (or freed twice)");
             return;
         }
-        if op.xltype & XLTYPE_MASK == XLTYPE_STR {
-            op.val.str = std::ptr::null_mut();
-        } else {
-            op.val.array = XlArray {
-                lparray: std::ptr::null_mut(),
-                rows: 0,
-                columns: 0,
-            };
-        }
+        // All-zero is a null pointer for both strings and arrays.
+        op.val = XlVal { raw: [0; 3] };
+        // SAFETY: writable per this function's contract.
+        unsafe { p.write_unaligned(op) };
     }
 
     /// `xlfRegister` with decoded arguments: module, procedure, type text,
@@ -385,7 +381,7 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
     };
     // SAFETY: the add-in returned a pointer to an XLOPER12 that stays valid
     // until xlAutoFree12.
-    let (value, xltype) = unsafe { (Value::read(result), (*result).xltype) };
+    let (value, xltype) = unsafe { (Value::read(result), result.read_unaligned().xltype) };
     match value {
         Ok(v) => emit(&v),
         Err(e) => lock(host).error(&format!("{name} returned an invalid value: {e}")),

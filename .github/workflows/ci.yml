@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: ${{ matrix.arch }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+          - arch: x86
+            target: i686-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml names the channel, the components and both targets.
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+      # The x64 runner executes the x86 tests too.
+      - name: Unit tests
+        run: cargo test --workspace --target ${{ matrix.target }}
+      - name: Build
+        run: cargo xtask build --release --target ${{ matrix.arch }}
+      - name: Check exports
+        run: >
+          cargo xtask exports dist/win-${{ matrix.arch }}/xllforge-hello.xll
+          --require 'xlAutoOpen,xlAutoClose,xlAutoAdd,xlAutoRemove,xlAutoFree12,xlAddInManagerInfo12'
+          --forbid-decorated
+      - name: Mock host test
+        run: cargo xtask mock-test --release --target ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: xll-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error
