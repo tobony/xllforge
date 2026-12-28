@@ -51,9 +51,11 @@ add-in code must compile under `#![forbid(unsafe_code)]` once the macro exists.
 | `crates/xllforge-sys` | `xllforge-sys` | `#[repr(C)]` types, constants, compile-time layout asserts, `excel12v`. No dependencies. Types compile on every OS; the `MdCallBack12` lookup is `cfg(windows)`. |
 | `crates/xllforge` | `xllforge` | Safe values and conversions, registration table, `xlAuto*` lifecycle, return-memory ownership, panic guard. Re-exports the macro. |
 | `crates/xllforge-macros` | `xllforge-macros` | `#[xl_fn]` (phase 4). |
+| `crates/xllforge-build` | `xllforge-build` | Build-script helper: writes a `.res` file with VERSIONINFO and links it into the `cdylib`. No dependencies, no `rc.exe`. |
+| `crates/cargo-xllforge` | `cargo-xllforge` | `cargo xllforge new/build/exports/package/sign` for any add-in project. No dependencies; `src/json.rs` reads `cargo metadata`. |
 | `examples/hello` | `xllforge-hello` | Example add-in, `cdylib`. |
 | `tools/mock-host` | `xll-mock-host` | Fake Excel host exe for ABI tests without Excel. |
-| `xtask` | `xtask` | Build both targets, rename to `.xll`, check exports, package. |
+| `xtask` | `xtask` | `mock-test`, plus the commands of `cargo-xllforge` with the hello add-in as the default. |
 
 ## Phase 1 public surface (manual registration)
 
@@ -123,6 +125,20 @@ function paths (`functions: [add, hello]`). A function left out of that list
 is exported but not registered. Options: `name`, `export` (procedure name,
 default `xf_<fn>`), `category`, `help`, `thread_safe`, `args(a = "...")`.
 User crates compile under `#![forbid(unsafe_code)]`. Details: `docs/MACRO.md`.
+
+## Build tool and version information
+
+- `cargo-xllforge` is a binary and a library. The library exists for `xtask` only
+  and is not a stable API. Commands and options: `docs/TOOL.md`.
+- `cargo metadata` is the only source for packages, library names, versions and the
+  target directory. Nothing is derived from the package name except `<name>.xll`.
+- `new` runs `cargo new` and then replaces the files, so cargo's rules for names,
+  workspaces and git apply.
+- `xllforge-build` emits `cargo:rustc-cdylib-link-arg=<file>.res`. MSVC `link.exe`
+  converts the file itself with `cvtres.exe`, for both targets. The resource has
+  language 0x0409 and code page 1200.
+- The build script prints no `rerun-if-changed`, so cargo reruns it when any file of
+  the package changes, including `Cargo.toml`.
 
 ## Testing layers
 

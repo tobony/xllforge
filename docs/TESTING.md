@@ -80,9 +80,31 @@ It uses `Range.Formula2`, so it needs an Excel version with dynamic arrays.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\vm-build.ps1 -Excel
 ```
 
-This pulls, builds both targets, checks exports and runs layer 3. With `-Excel` it
+This pulls, builds both targets, checks exports and version information, and runs
+layer 3. With `-Excel` it
 also runs layer 4 with the XLL that matches the installed Office. `-NoPull` tests the
 working tree as it is.
+
+## The `cargo xllforge` tool
+
+`cargo test -p cargo-xllforge` creates an add-in in the temporary directory and runs
+its test. On Windows it also builds the `.xll` and looks for the version information.
+
+The full check on Windows installs the tool from the checkout into the user profile,
+then creates, builds, checks and packages an add-in outside the repository:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\tool-e2e\run.ps1 -Excel -Thumbprint <sha1>
+```
+
+`-Excel` loads the result in 64-bit Excel. `-Thumbprint` signs it with a certificate
+from the Windows store, which may be [self-signed](RELEASING.md). Both are optional.
+
+To try a single function of any add-in in real Excel:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-e2e\run.ps1 -XllPath dist\win-x64\demo.xll -Formula "=DEMO.ADD(2,3)" -Expected 5
+```
 
 ## CI
 

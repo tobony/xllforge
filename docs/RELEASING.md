@@ -1,5 +1,8 @@
 # Releasing
 
+The commands below are for this repository. In your own add-in project, use
+`cargo xllforge` instead of `cargo xtask`; see [TOOL.md](TOOL.md).
+
 ## Package
 
 On Windows:
@@ -14,8 +17,7 @@ This builds both targets in release mode, checks the exports and writes to `dist
 - `xllforge-hello-<version>-win-x64.zip` and `...-win-x86.zip`, with the licences
 - `SHA256SUMS` for the four files above
 
-Use `-p <package>` for another add-in. Its library must have the default name, that is
-the package name with `_` for `-`.
+Use `-p <package>` for another add-in in the workspace.
 
 The XLL links the Visual C++ runtime dynamically. A PC without `VCRUNTIME140.dll`
 of the same bitness cannot load it. Test on a clean PC, or build with
@@ -32,7 +34,7 @@ cargo xtask package --no-build
 ```
 
 With a PFX file, use `--pfx <file>` and put the password in the environment variable
-`XLLFORGE_PFX_PASSWORD`. xtask never prints or stores it. signtool accepts it only as an
+`XLLFORGE_PFX_PASSWORD`. The tool never prints or stores it. signtool accepts it only as an
 argument, though, so other processes of the same user can see it while signtool runs.
 Prefer `--thumbprint` on shared machines.
 

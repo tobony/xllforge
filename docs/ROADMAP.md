@@ -15,7 +15,8 @@
 Decided on 2026-12-29: implement in this order, one at a time. Mark each item
 **Done** here when it is verified on Windows.
 
-1. **`cargo xllforge` build tool and version resource.** Today the `xtask`
+1. **Done (2026-12-29): `cargo xllforge` build tool and version resource.**
+   See [TOOL.md](TOOL.md). Original plan: Today the `xtask`
    commands only work inside this repository, so other projects rename the DLL
    by hand. Ship them as an installable cargo subcommand (build both targets,
    name the `.xll`, check exports, package, sign) and embed product name,

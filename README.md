@@ -21,6 +21,7 @@ Early development; nothing is released yet.
 | Real Excel, 64-bit (Excel 2021) | Pass, 13 of 13 |
 | Real Excel, 32-bit | Not tested yet; the x86 build is covered by the mock host only |
 | `#[xl_fn]` macro | Done |
+| `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
 | Packaging and signing | Work with a self-signed test certificate; no trusted certificate yet |
 | GitHub release workflow | Written, not yet run |
 
@@ -48,26 +49,15 @@ The add-in source is [examples/hello](examples/hello/src/lib.rs). Run
 
 ## Use it in your own add-in
 
-This is the whole workflow for a new add-in in its own repository. It was run
-as written on Windows 11 with Excel 2021 64-bit.
+You need the same tools as above, but no checkout of this repository.
 
-1. Create a library crate with `cargo new --lib myaddin` and set `Cargo.toml`:
+1. Install the build tool and create an add-in:
 
-   ```toml
-   [package]
-   name = "myaddin"
-   version = "0.1.0"
-   edition = "2021"
-
-   [lib]
-   crate-type = ["cdylib"]
-
-   [dependencies]
-   xllforge = { git = "https://github.com/tobony/xllforge" }
+   ```powershell
+   cargo install --git https://github.com/tobony/xllforge cargo-xllforge
+   cargo xllforge new myaddin
+   cd myaddin
    ```
-
-   xllforge is pre-1.0. Add `rev = "<commit>"` to the dependency to pin a
-   known-good commit.
 
 2. Write plain Rust functions in `src/lib.rs`, mark each with `#[xl_fn]`, and
    list them in `addin!`. A function missing from that list is not registered.
@@ -92,18 +82,16 @@ as written on Windows 11 with Excel 2021 64-bit.
    }
    ```
 
-3. Build for the bitness of your Excel and rename the DLL to `.xll`:
+3. Build:
 
    ```powershell
-   # 64-bit Excel
-   cargo build --release --target x86_64-pc-windows-msvc
-   copy target\x86_64-pc-windows-msvc\release\myaddin.dll myaddin64.xll
-
-   # 32-bit Excel
-   rustup target add i686-pc-windows-msvc
-   cargo build --release --target i686-pc-windows-msvc
-   copy target\i686-pc-windows-msvc\release\myaddin.dll myaddin32.xll
+   rustup target add i686-pc-windows-msvc    # once, for 32-bit Excel
+   cargo xllforge build --release
    ```
+
+   This writes `dist\win-x64\myaddin.xll` for 64-bit Excel and
+   `dist\win-x86\myaddin.xll` for 32-bit Excel. Add `--target x64` to build only
+   the first.
 
 4. Load the `.xll` in Excel (File > Options > Add-ins > Excel Add-ins > Go >
    Browse) and use the functions:
@@ -113,6 +101,21 @@ as written on Windows 11 with Excel 2021 64-bit.
    =MY.RATIO(6,3)    2
    =MY.RATIO(1,0)    #DIV/0!
    ```
+
+The name, version, authors and description in `Cargo.toml` appear in the file
+properties of the `.xll`. `cargo xllforge package` makes zip files for distribution.
+All commands and the version information are described in [docs/TOOL.md](docs/TOOL.md).
+
+xllforge is pre-1.0. Add `rev = "<commit>"` to both xllforge dependencies in
+`Cargo.toml` to pin a known-good commit.
+
+**Without the tool:** an `.xll` is a renamed DLL. Any library crate with
+`crate-type = ["cdylib"]` and the `xllforge` dependency works:
+
+```powershell
+cargo build --release --target x86_64-pc-windows-msvc
+copy target\x86_64-pc-windows-msvc\release\myaddin.dll myaddin64.xll
+```
 
 Supported parameter and return types:
 
@@ -139,6 +142,7 @@ Notes:
 
 ## Documentation
 
+- [The `cargo xllforge` tool](docs/TOOL.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)
 - [Packaging, signing and releasing](docs/RELEASING.md)
