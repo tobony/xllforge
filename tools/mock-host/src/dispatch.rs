@@ -9,6 +9,8 @@ pub enum Kind {
     B,
     /// Pointer to an XLOPER12.
     Q,
+    /// Like `Q`, but references arrive as references.
+    U,
     /// `K%`, pointer to an FP12.
     K,
 }
@@ -37,6 +39,7 @@ pub fn parse_type_text(text: &str) -> Result<(Kind, Vec<Kind>), String> {
         kinds.push(match (c, large) {
             ('B', false) => Kind::B,
             ('Q', false) => Kind::Q,
+            ('U', false) if !kinds.is_empty() => Kind::U,
             ('K', true) => Kind::K,
             _ => {
                 let percent = if large { "%" } else { "" };
@@ -94,7 +97,7 @@ macro_rules! dispatch {
 pub unsafe fn call(f: *const c_void, ret: Kind, slots: &[Slot]) -> Option<Returned> {
     match ret {
         Kind::B => dispatch!(f, f64, slots, (), (a b c d)).map(Returned::B),
-        Kind::Q => dispatch!(f, *mut Xloper12, slots, (), (a b c d)).map(Returned::Q),
+        Kind::Q | Kind::U => dispatch!(f, *mut Xloper12, slots, (), (a b c d)).map(Returned::Q),
         Kind::K => dispatch!(f, *mut Fp12, slots, (), (a b c d)).map(Returned::K),
     }
 }
@@ -106,13 +109,14 @@ mod tests {
 
     #[test]
     fn type_text() {
-        use Kind::{B, K, Q};
+        use Kind::{B, K, Q, U};
         assert_eq!(parse_type_text("BBB$"), Ok((B, vec![B, B])));
         assert_eq!(parse_type_text("Q"), Ok((Q, vec![])));
         assert_eq!(parse_type_text("QQBQB!#"), Ok((Q, vec![Q, B, Q, B])));
         assert_eq!(parse_type_text("K%K%B$"), Ok((K, vec![K, B])));
         assert_eq!(parse_type_text("BK%QK%"), Ok((B, vec![K, Q, K])));
-        for bad in ["", "$", "BU", "QBBBBB", "1Q", "K", "BK", "Q%", "%K"] {
+        assert_eq!(parse_type_text("QUB!"), Ok((Q, vec![U, B])));
+        for bad in ["", "$", "U", "BJ", "QBBBBB", "1Q", "K", "BK", "Q%", "%K"] {
             assert!(parse_type_text(bad).is_err(), "{bad}");
         }
     }

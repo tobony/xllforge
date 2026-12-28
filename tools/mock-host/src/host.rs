@@ -13,6 +13,9 @@ pub type Resolver = Box<dyn Fn(&str) -> Option<usize> + Send>;
 /// Receives each JSON line.
 pub type Sink = Box<dyn FnMut(&str) + Send>;
 
+const SHEET_NAME: &str = "[Mock]Sheet1";
+const SHEET_ID: usize = 1;
+
 #[derive(Clone)]
 struct Registration {
     id: u32,
@@ -29,6 +32,10 @@ pub struct Host {
     next_id: u32,
     /// Memory handed to the add-in and not yet released with `xlFree`.
     allocations: HashMap<usize, OwnedOper>,
+    /// Column A of the only sheet: the result of the n-th call is in row n.
+    cells: Vec<Value>,
+    /// Row of the function that is running.
+    caller: Option<i32>,
     /// Number of `xlAutoFree12` calls so far.
     frees: usize,
     failed: bool,
@@ -49,6 +56,8 @@ impl Host {
             registrations: Vec::new(),
             next_id: 1,
             allocations: HashMap::new(),
+            cells: Vec::new(),
+            caller: None,
             frees: 0,
             failed: false,
         }
@@ -77,6 +86,39 @@ impl Host {
             self.registrations.len()
         );
         self.emit("leaks", &fields);
+    }
+
+    /// Starts a call from the next cell.
+    fn enter_cell(&mut self) {
+        self.caller = Some(self.cells.len() as i32);
+        self.cells.push(Value::Nil);
+    }
+
+    /// Stores what the calling cell shows; of an array, only the first cell.
+    fn set_cell(&mut self, value: &Value) {
+        if let Some(cell) = self.cells.last_mut() {
+            *cell = match value {
+                Value::Multi { values, .. } => values[0].clone(),
+                value => value.clone(),
+            };
+        }
+    }
+
+    /// Replaces a reference by the values of its cells.
+    fn dereference(&self, value: &Value) -> Value {
+        let Value::Ref(area) = value else {
+            return value.clone();
+        };
+        let cell = |row: i32| self.cells.get(row as usize).cloned().unwrap_or(Value::Nil);
+        let mut values: Vec<_> = (area.first_row..=area.last_row).map(cell).collect();
+        match values.len() {
+            1 => values.remove(0),
+            rows => Value::Multi {
+                rows,
+                cols: 1,
+                values,
+            },
+        }
     }
 
     /// Writes `value` to `res`. Payloads are tracked until `xlFree`.
@@ -191,6 +233,8 @@ fn coerce(value: &Value, mask: u32) -> Option<Value> {
         Value::Missing => XLTYPE_MISSING,
         Value::Nil => XLTYPE_NIL,
         Value::Multi { .. } => XLTYPE_MULTI,
+        Value::Ref(_) => XLTYPE_SREF,
+        Value::Sheet(_) => XLTYPE_REF,
     };
     if mask & own != 0 {
         return Some(value.clone());
@@ -243,6 +287,9 @@ pub unsafe fn callback(
     if ![
         XL_GET_NAME,
         XL_COERCE,
+        XL_SHEET_ID,
+        XL_SHEET_NM,
+        XLF_CALLER,
         XLF_REGISTER,
         XLF_UNREGISTER,
         XLF_SET_NAME,
@@ -266,17 +313,34 @@ pub unsafe fn callback(
     }
     let result = match (xlfn, values.as_slice()) {
         (XL_GET_NAME, []) => Value::Str(host.module_path.clone()),
+        // The real Excel crashes when these get a missing value.
+        (XL_COERCE | XL_SHEET_ID, [Value::Missing, ..]) => {
+            host.error(&format!("callback {xlfn}: the argument is missing"));
+            return XLRET_INV_XLOPER;
+        }
         (XL_COERCE, [value, rest @ ..]) if rest.len() <= 1 => {
             let mask = match rest.first() {
                 Some(Value::Num(n)) => *n as u32,
                 // Without a target type only references change, and there are none.
                 _ => XLTYPE_MASK,
             };
-            match coerce(value, mask) {
+            match coerce(&host.dereference(value), mask) {
                 Some(v) => v,
                 None => return XLRET_FAILED,
             }
         }
+        (XLF_CALLER, []) => match host.caller {
+            Some(row) => Value::Ref(Area {
+                first_row: row,
+                last_row: row,
+                first_column: 0,
+                last_column: 0,
+            }),
+            None => Value::Err(ERR_REF),
+        },
+        (XL_SHEET_NM, [Value::Ref(_)]) => Value::Str(SHEET_NAME.into()),
+        (XL_SHEET_ID, [Value::Str(name)]) if name == SHEET_NAME => Value::Sheet(SHEET_ID),
+        (XL_SHEET_NM | XL_SHEET_ID, [_]) => return XLRET_INV_XLOPER,
         (XLF_REGISTER, [_, _, _, ..]) => host.register(&values),
         (XLF_UNREGISTER, [id]) => host.unregister(id),
         // xlfSetName(name) without a value deletes the name.
@@ -310,6 +374,22 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
             .ok_or_else(|| format!("function {name:?} is not registered"))?;
         (reg, (host.resolve)("xlAutoFree12"))
     };
+    lock(host).enter_cell();
+    // SAFETY: forwarded to the caller.
+    let result = unsafe { call_registered(host, name, args, &reg, free12) };
+    lock(host).caller = None;
+    result
+}
+
+/// # Safety
+/// As for [`call_function`].
+unsafe fn call_registered(
+    host: &Mutex<Host>,
+    name: &str,
+    args: &[Value],
+    reg: &Registration,
+    free12: Option<usize>,
+) -> Result<(), String> {
     let (ret, kinds) = dispatch::parse_type_text(&reg.type_text)?;
     if args.len() > kinds.len() {
         return Err(format!(
@@ -324,8 +404,19 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
             json_str(&reg.function),
             value.to_json()
         );
-        lock(host).emit("call", &fields);
+        let mut host = lock(host);
+        host.set_cell(value);
+        host.emit("call", &fields);
     };
+    // Only U arguments receive references.
+    let args: Vec<Value> = args
+        .iter()
+        .zip(&kinds)
+        .map(|(arg, kind)| match kind {
+            Kind::U => arg.clone(),
+            _ => lock(host).dereference(arg),
+        })
+        .collect();
 
     // Trailing arguments that were not given arrive as missing. `opers` and
     // `blocks` own the memory behind the pointers and outlive the call.
@@ -337,7 +428,7 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
     for (i, kind) in kinds.iter().enumerate() {
         let arg = args.get(i).unwrap_or(&Value::Missing);
         match (kind, arg) {
-            (Kind::Q, _) => slots.push(Slot::P((&raw mut opers[i].oper).cast())),
+            (Kind::Q | Kind::U, _) => slots.push(Slot::P((&raw mut opers[i].oper).cast())),
             (Kind::K, _) => match OwnedFp12::new(arg) {
                 Some(mut block) => {
                     slots.push(Slot::P(block.as_mut_ptr().cast()));
@@ -633,6 +724,67 @@ mod tests {
                 .into(),
         ];
         assert_eq!(*lines.lock().unwrap(), want);
+    }
+
+    #[test]
+    fn calls_come_from_cells_that_can_be_referenced() {
+        /// Shows its caller, the sheet and what it got.
+        extern "system" fn where_am_i(arg: *const Xloper12) -> *mut Xloper12 {
+            let host = HOST.get().unwrap();
+            let (_, caller) = excel(host, XLF_CALLER, &[]);
+            // SAFETY: both were written by the host.
+            let (caller, arg) = unsafe { (Value::read(&caller), Value::read(arg)) };
+            let caller = caller.unwrap();
+            let (_, mut name) = excel(host, XL_SHEET_NM, std::slice::from_ref(&caller));
+            free(host, &mut name);
+            let (status, sheet) = excel(host, XL_SHEET_ID, &[s(SHEET_NAME)]);
+            assert_eq!((status, sheet.xltype), (XLRET_SUCCESS, XLTYPE_REF));
+            let text = format!("{} {}", caller.to_json(), arg.unwrap().to_json());
+            let mut owned = OwnedOper::new(&s(&text));
+            let p: *mut Xloper12 = Box::leak(Box::new(owned.oper));
+            std::mem::forget(std::mem::replace(&mut owned, OwnedOper::new(&Value::Nil)));
+            p
+        }
+        static HOST: std::sync::OnceLock<Mutex<Host>> = std::sync::OnceLock::new();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let sink = lines.clone();
+        let host = HOST.get_or_init(|| {
+            Mutex::new(Host::new(
+                MODULE.into(),
+                Box::new(|_| Some(where_am_i as *const () as usize)),
+                Box::new(move |l| sink.lock().unwrap().push(l.into())),
+            ))
+        });
+        register(host, "w", "QU", "W.REF");
+        register(host, "w", "QQ", "W.VALUE");
+        lines.lock().unwrap().clear();
+        for (name, arg) in [("W.REF", "ref:A1"), ("W.VALUE", "ref:A9"), ("W.REF", "5")] {
+            // SAFETY: the type texts match the function.
+            unsafe { call_function(host, name, &[Value::parse_arg(arg).unwrap()]) }.unwrap();
+        }
+        let results: Vec<String> = lines.lock().unwrap().clone();
+        assert!(
+            results[0].contains(r#"{\"ref\":[0,0,0,0]} {\"ref\":[0,0,0,0]}"#),
+            "{results:?}"
+        );
+        assert!(
+            results[1].contains(r#"{\"ref\":[1,1,0,0]} {\"nil\":true}"#),
+            "{results:?}"
+        );
+        assert!(
+            results[2].contains(r#"{\"ref\":[2,2,0,0]} {\"num\":5.0}"#),
+            "{results:?}"
+        );
+        // Outside a call there is no cell.
+        // SAFETY: `res` was just written by the host.
+        let caller = unsafe { Value::read(&excel(host, XLF_CALLER, &[]).1) };
+        assert_eq!(caller, Ok(Value::Err(ERR_REF)));
+        assert!(!lock(host).failed());
+        assert_eq!(
+            excel(host, XL_COERCE, &[Value::Missing]).0,
+            XLRET_INV_XLOPER
+        );
+        assert!(lock(host).failed());
     }
 
     #[test]

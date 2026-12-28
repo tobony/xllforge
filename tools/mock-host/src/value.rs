@@ -11,6 +11,10 @@ pub enum Value {
     Err(i32),
     Missing,
     Nil,
+    /// Cells of the only sheet.
+    Ref(Area),
+    /// A sheet without cells, as `xlSheetId` returns it.
+    Sheet(usize),
     Multi {
         rows: usize,
         cols: usize,
@@ -53,6 +57,11 @@ impl Value {
             },
             Value::Missing => "{\"missing\":true}".into(),
             Value::Nil => "{\"nil\":true}".into(),
+            Value::Ref(a) => format!(
+                "{{\"ref\":[{},{},{},{}]}}",
+                a.first_row, a.last_row, a.first_column, a.last_column
+            ),
+            Value::Sheet(id) => format!("{{\"sheet\":{id}}}"),
             Value::Multi { rows, cols, values } => {
                 let cells: Vec<String> = values.iter().map(Value::to_json).collect();
                 format!(
@@ -87,6 +96,8 @@ impl Value {
             XLTYPE_ERR => Value::Err(unsafe { op.val.err }),
             XLTYPE_MISSING => Value::Missing,
             XLTYPE_NIL => Value::Nil,
+            // SAFETY: as above.
+            XLTYPE_SREF => Value::Ref(unsafe { op.val.sref }.area),
             XLTYPE_STR => {
                 // SAFETY: as above.
                 let s = unsafe { op.val.str };
@@ -158,7 +169,7 @@ impl Value {
             Value::Bool(b) => Some(f64::from(u8::from(*b))),
             Value::Str(s) => s.trim().parse().ok().filter(|n: &f64| n.is_finite()),
             Value::Missing | Value::Nil => Some(0.0),
-            Value::Err(_) | Value::Multi { .. } => None,
+            Value::Err(_) | Value::Multi { .. } | Value::Ref(_) | Value::Sheet(_) => None,
         }
     }
 
@@ -186,11 +197,29 @@ impl Value {
                 .collect::<Result<_, _>>()?;
             return Ok(Value::Multi { rows, cols, values });
         }
+        if let Some(cells) = s.strip_prefix("ref:") {
+            return parse_ref(cells)
+                .map(Value::Ref)
+                .ok_or_else(|| format!("cannot parse argument {s:?}"));
+        }
         if s == "missing" {
             return Ok(Value::Missing);
         }
         parse_scalar(s)
     }
+}
+
+/// `A3` or `A1:A3`. Only column A has values.
+fn parse_ref(s: &str) -> Option<Area> {
+    let row = |cell: &str| cell.strip_prefix('A')?.parse::<i32>().ok()?.checked_sub(1);
+    let (first, last) = s.split_once(':').unwrap_or((s, s));
+    let (first_row, last_row) = (row(first)?, row(last)?);
+    (0 <= first_row && first_row <= last_row && last_row < 1000).then_some(Area {
+        first_row,
+        last_row,
+        first_column: 0,
+        last_column: 0,
+    })
 }
 
 /// `<rows>x<cols>:<value>`
@@ -349,6 +378,20 @@ fn scalar(value: &Value, strings: &mut Vec<Vec<u16>>) -> Xloper12 {
             strings.push(buf);
             (val, XLTYPE_STR)
         }
+        Value::Ref(area) => {
+            let sref = XlSref {
+                count: 1,
+                area: *area,
+            };
+            (XlVal { sref }, XLTYPE_SREF)
+        }
+        Value::Sheet(sheet) => {
+            let mref = XlMref {
+                areas: std::ptr::null_mut(),
+                sheet: *sheet,
+            };
+            (XlVal { mref }, XLTYPE_REF)
+        }
         // Arrays never nest, so a nested one can only become an empty cell.
         Value::Nil | Value::Multi { .. } => return Xloper12::nil(),
     };
@@ -382,7 +425,18 @@ mod tests {
         for (text, want) in cases {
             assert_eq!(Value::parse_arg(text), Ok(want), "{text}");
         }
-        for bad in ["", "Rust", "\"", "nan", "inf", "[1,2;3]", "[Rust]"] {
+        for bad in [
+            "",
+            "Rust",
+            "\"",
+            "nan",
+            "inf",
+            "[1,2;3]",
+            "[Rust]",
+            "ref:A0",
+            "ref:B1",
+            "ref:A2:A1",
+        ] {
             assert!(Value::parse_arg(bad).is_err(), "{bad}");
         }
     }
@@ -472,6 +526,8 @@ mod tests {
             "#N/A",
             "missing",
             "[1,s:x;,#REF!]",
+            "ref:A3",
+            "ref:A1:A9",
         ] {
             let value = Value::parse_arg(arg).unwrap();
             let owned = OwnedOper::new(&value);
@@ -490,7 +546,7 @@ mod tests {
             assert!(Value::read(&op).is_err());
             op.xltype = XLTYPE_MULTI;
             assert!(Value::read(&op).is_err());
-            op.xltype = 0x0400;
+            op.xltype = 0x0020;
             assert!(Value::read(&op).is_err());
         }
     }
