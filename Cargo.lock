@@ -44,6 +44,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 [[package]]
 name = "xll-mock-host"
 version = "0.1.0"
+dependencies = [
+ "xllforge-host",
+]
 
 [[package]]
 name = "xllforge"
@@ -64,6 +67,10 @@ dependencies = [
  "xllforge",
  "xllforge-build",
 ]
+
+[[package]]
+name = "xllforge-host"
+version = "0.1.0"
 
 [[package]]
 name = "xllforge-macros"

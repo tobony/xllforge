@@ -5,8 +5,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-build = "build.rs"
 
-# No dependencies on purpose: the ABI is defined independently of xllforge-sys,
-# so a layout mistake there cannot hide behind the same mistake here.
 [dependencies]
+xllforge-host.workspace = true
+
+# Exports the callback from the executable.
+[build-dependencies]
+xllforge-host.workspace = true

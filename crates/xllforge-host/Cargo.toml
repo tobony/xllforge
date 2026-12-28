@@ -1,0 +1,13 @@
+[package]
+name = "xllforge-host"
+description = "Loads an Excel XLL add-in without Excel, for the xllforge tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# No dependencies on purpose: the ABI is defined independently of xllforge-sys,
+# so a layout mistake there cannot hide behind the same mistake here.
+[dependencies]

@@ -42,11 +42,11 @@ const CASES: &[(&str, &[&str], &str)] = &[
 /// One function for each way of passing values.
 #[rustfmt::skip]
 const REGISTRATIONS: &[(&str, &str)] = &[
-    ("XF.ADD", r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b"}"#),
-    ("XF.SCALE", r#"{"event":"register","procedure":"xf_scale","type_text":"K%K%B$","function":"XF.SCALE","args":"matrix,k"}"#),
-    ("XF.RATIO", r#"{"event":"register","procedure":"xf_ratio","type_text":"QQQ$","function":"XF.RATIO","args":"a,b"}"#),
-    ("XF.LASTERROR", r#"{"event":"register","procedure":"xllforge_last_error","type_text":"QU!","function":"XF.LASTERROR","args":"[cell]"}"#),
-    ("XF.ERRORS", r#"{"event":"register","procedure":"xllforge_errors","type_text":"QQ!","function":"XF.ERRORS","args":"[count]"}"#),
+    ("XF.ADD", r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b","category":"xllforge","help":"Adds two numbers","arg_help":["First number","Second number  "]}"#),
+    ("XF.SCALE", r#"{"event":"register","procedure":"xf_scale","type_text":"K%K%B$","function":"XF.SCALE","args":"matrix,k","category":"xllforge","help":"Multiplies every cell of a range by k","arg_help":[]}"#),
+    ("XF.RATIO", r#"{"event":"register","procedure":"xf_ratio","type_text":"QQQ$","function":"XF.RATIO","args":"a,b","category":"xllforge","help":"Divides a by b, cell by cell when given ranges","arg_help":[]}"#),
+    ("XF.LASTERROR", r#"{"event":"register","procedure":"xllforge_last_error","type_text":"QU!","function":"XF.LASTERROR","args":"[cell]","category":"xllforge hello","help":"Explains the latest error of this add-in, or the one in a cell","arg_help":["Cell or range with an error; if omitted, the latest error anywhere  "]}"#),
+    ("XF.ERRORS", r#"{"event":"register","procedure":"xllforge_errors","type_text":"QQ!","function":"XF.ERRORS","args":"[count]","category":"xllforge hello","help":"Lists the latest errors of this add-in: time, function, cell, error, message","arg_help":["Number of rows, 20 if omitted  "]}"#),
 ];
 
 /// Arguments for xll-mock-host after the XLL path.

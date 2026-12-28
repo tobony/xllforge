@@ -1,6 +1,6 @@
 //! Command line: `<path-to-xll> [--call NAME ARG...]... [--close]`.
 
-use crate::value::Value;
+use xllforge_host::value::Value;
 
 #[derive(Debug, PartialEq)]
 pub struct Cli {

@@ -164,7 +164,8 @@ impl Host {
     }
 
     /// `xlfRegister` with decoded arguments: module, procedure, type text,
-    /// function text, argument text, and descriptive fields that are not checked.
+    /// function text, argument text, macro type, category, shortcut, help topic,
+    /// function help and one help text for each argument.
     fn register(&mut self, args: &[Value]) -> Value {
         let text = |i: usize| match args.get(i) {
             Some(Value::Str(s)) => s.clone(),
@@ -176,12 +177,16 @@ impl Host {
             f if f.is_empty() => procedure.clone(),
             f => f,
         };
+        let arg_help: Vec<String> = (10..args.len()).map(|i| json_str(&text(i))).collect();
         let fields = format!(
-            ",\"procedure\":{},\"type_text\":{},\"function\":{},\"args\":{}",
+            ",\"procedure\":{},\"type_text\":{},\"function\":{},\"args\":{},\"category\":{},\"help\":{},\"arg_help\":[{}]",
             json_str(&procedure),
             json_str(&type_text),
             json_str(&function),
-            json_str(&args_text)
+            json_str(&args_text),
+            json_str(&text(6)),
+            json_str(&text(9)),
+            arg_help.join(",")
         );
         self.emit("register", &fields);
 
@@ -613,6 +618,12 @@ mod tests {
                 s(name),
                 s("a,b"),
                 Value::Num(1.0),
+                s("cat"),
+                Value::Missing,
+                Value::Missing,
+                s("say \"hi\""),
+                s("first"),
+                s("last  "),
             ],
         );
         assert_eq!(ret, XLRET_SUCCESS);
@@ -674,9 +685,9 @@ mod tests {
 
         assert!(!lock(&host).failed());
         let want = [
-            r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b"}"#,
-            r#"{"event":"register","procedure":"xf_echo","type_text":"QQ$","function":"XF.ECHO","args":"a,b"}"#,
-            r#"{"event":"register","procedure":"xf_null","type_text":"Q","function":"XF.NULL","args":"a,b"}"#,
+            r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b","category":"cat","help":"say \"hi\"","arg_help":["first","last  "]}"#,
+            r#"{"event":"register","procedure":"xf_echo","type_text":"QQ$","function":"XF.ECHO","args":"a,b","category":"cat","help":"say \"hi\"","arg_help":["first","last  "]}"#,
+            r#"{"event":"register","procedure":"xf_null","type_text":"Q","function":"XF.NULL","args":"a,b","category":"cat","help":"say \"hi\"","arg_help":["first","last  "]}"#,
             r#"{"event":"call","function":"XF.ADD","result":{"num":5.0}}"#,
             r#"{"event":"call","function":"XF.ADD","result":{"num":2.0}}"#,
             r##"{"event":"call","function":"XF.ADD","result":{"err":"#N/A"}}"##,

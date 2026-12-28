@@ -1,24 +1,22 @@
 //! A fake Excel host that loads an XLL and calls its functions without Excel.
-//! The command line and the JSON output are specified in `docs/DESIGN.md`.
+//! The command line and the JSON output are specified in `docs/DESIGN.md`. The host
+//! itself is the crate `xllforge-host`.
 
-#![deny(unsafe_op_in_unsafe_fn)]
-// Elsewhere only the tests use the OS-independent modules.
+#![forbid(unsafe_code)]
+// Elsewhere only the tests use the command line.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-mod abi;
 mod cli;
-mod dispatch;
-mod host;
-mod value;
-#[cfg(windows)]
-mod windows;
 
 use std::process::ExitCode;
+
+#[cfg(all(windows, not(target_env = "msvc")))]
+compile_error!("xll-mock-host supports only the MSVC targets");
 
 #[cfg(windows)]
 fn main() -> ExitCode {
     let (code, message) = match cli::parse(std::env::args().skip(1)) {
-        Ok(cli) => match windows::run(&cli) {
+        Ok(cli) => match run(&cli) {
             Ok(true) => return ExitCode::SUCCESS,
             Ok(false) => return ExitCode::from(1),
             Err(e) => (1, e),
@@ -27,9 +25,19 @@ fn main() -> ExitCode {
     };
     println!(
         "{{\"event\":\"error\",\"message\":{}}}",
-        value::json_str(&message)
+        xllforge_host::value::json_str(&message)
     );
     ExitCode::from(code)
+}
+
+#[cfg(windows)]
+fn run(cli: &cli::Cli) -> Result<bool, String> {
+    let add_in = xllforge_host::AddIn::load(&cli.xll, Box::new(|line| println!("{line}")))?;
+    add_in.open();
+    for (name, args) in &cli.calls {
+        add_in.call(name, args);
+    }
+    Ok(add_in.finish(cli.close))
 }
 
 #[cfg(not(windows))]

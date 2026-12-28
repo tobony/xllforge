@@ -5,6 +5,7 @@ members = [
     "crates/xllforge",
     "crates/xllforge-macros",
     "crates/xllforge-build",
+    "crates/xllforge-host",
     "crates/cargo-xllforge",
     "examples/hello",
     "tools/mock-host",
@@ -24,6 +25,7 @@ xllforge-sys = { version = "0.1.0", path = "crates/xllforge-sys" }
 xllforge = { version = "0.1.0", path = "crates/xllforge" }
 xllforge-macros = { version = "0.1.0", path = "crates/xllforge-macros" }
 xllforge-build = { version = "0.1.0", path = "crates/xllforge-build" }
+xllforge-host = { version = "0.1.0", path = "crates/xllforge-host" }
 
 [profile.release]
 opt-level = 3
