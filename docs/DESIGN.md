@@ -35,8 +35,11 @@ add-in code must compile under `#![forbid(unsafe_code)]` once the macro exists.
 - Every function Excel calls uses `extern "system"`.
 - x86 export names: stdcall decoration (`_xlAutoOpen@0`) must NOT reach the
   export table for the `xlAuto*` entry points; Excel looks up the plain name.
-  The exact rustc behaviour is measured in phase 2 and recorded in
-  `docs/ABI-NOTES.md`.
+  Measured (rustc 1.101, MSVC link.exe 14.44): a plain `no_mangle`
+  `extern "system"` function in a `cdylib` is exported undecorated on
+  `i686-pc-windows-msvc`. See `docs/ABI-NOTES.md`.
+- Excel does not set `xlbitXLFree` on callback results; the add-in calls
+  `xlFree` after every successful callback that returns a value.
 
 ## Crates
 
@@ -93,9 +96,15 @@ xllforge::addin! {
 - Returning by pointer: the boundary allocates the result XLOPER12 (and its
   string/array payload) on the heap, sets `xlbitDLLFree`, and `xlAutoFree12`
   reconstructs and drops it. No thread-local static return buffers.
-- Arguments registered as `Q` (values, never references). Type text is
-  derived: `f64` by value -> `B`; everything else -> `Q`; return of non-`f64`
-  -> `Q`.
+- Arguments registered as `Q` (values, never references). `FromXl` takes an
+  `XlRef<'_>` so the trait is safe to implement.
+- Type-text rule used by `#[xl_fn]`: if every parameter is `f64` and the
+  return type is `f64`, the thunk is all `B` (fast path, Excel coerces).
+  Otherwise every argument and the return are `Q` and xllforge converts:
+  text is never parsed as a number, and a failed conversion is `#VALUE!`.
+  Hand-written thunks may still mix `B` and `Q`.
+- A panic in an all-`B` function returns NaN (Excel shows `#NUM!`); a panic
+  in a `Q` function returns `#VALUE!`.
 
 ## Phase 4 macro
 
@@ -104,11 +113,13 @@ xllforge::addin! {
 fn add(a: f64, b: f64) -> f64 { a + b }
 ```
 
-Generates the `extern "system"` export thunk (with the correct undecorated
-export on x86), argument conversion, panic guard, error mapping, and a
-`FunctionSpec` collected without a life-before-main crate (use a
-`#[link_section]`-free approach: the `addin!` macro lists function idents, or
-a linker-section approach only if it is proven on both targets).
+Generates the `extern "system"` export thunk, argument conversion, panic
+guard, error mapping, and a hidden `XlFunction` companion that yields the
+`FunctionSpec`. There is no life-before-main registration: `addin!` lists the
+function paths (`functions: [add, hello]`). A function left out of that list
+is exported but not registered. Options: `name`, `export` (procedure name,
+default `xf_<fn>`), `category`, `help`, `thread_safe`, `args(a = "...")`.
+User crates compile under `#![forbid(unsafe_code)]`. Details: `docs/MACRO.md`.
 
 ## Testing layers
 
@@ -138,7 +149,10 @@ xll-mock-host <path-to-xll> [--call NAME ARG...]... [--close]
 - ARG syntax: a number -> Num; `"text"` or `s:text` -> Str; `true`/`false` ->
   Bool; `#N/A`, `#VALUE!`, `#NUM!`, `#DIV/0!` -> Err; `missing` -> Missing;
   `[1,2;3,4]` -> Multi (rows separated by `;`).
-- Exit code 0 on success, non-zero with a JSON `{"event":"error",...}` line.
+- Exit code 0 on success, 1 on failure with a JSON `{"event":"error",...}`
+  line, 2 on wrong usage.
+- Extra events: `unregister`, `unhandled` (`xlfn`), and `leaks` (`count`,
+  `registered`). The `count` in `free` is a running total.
 - The exe must export `MdCallBack12` undecorated on both targets.
 
 ## Conventions

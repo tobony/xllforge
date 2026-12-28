@@ -1,21 +1,38 @@
-//! Example add-in with hand-written export thunks.
-//!
-//! Each worksheet function is a plain Rust function plus a thunk that converts
-//! between it and Excel. The thunk's signature must match the type text.
+//! Example add-in: plain Rust functions made available to Excel with `#[xl_fn]`.
 
-#![deny(unsafe_op_in_unsafe_fn)]
+#![forbid(unsafe_code)]
 
-use xllforge::{boundary, FunctionSpec, XlError, LPXLOPER12, MAX_ROWS};
+use xllforge::{xl_fn, XlError, MAX_ROWS};
 
+#[xl_fn(
+    name = "XF.ADD",
+    export = "xf_add",
+    category = "xllforge",
+    help = "Adds two numbers",
+    thread_safe,
+    args(a = "First number", b = "Second number")
+)]
 fn add(a: f64, b: f64) -> f64 {
     a + b
 }
 
-fn hello(name: &str) -> String {
+#[xl_fn(
+    name = "XF.HELLO",
+    category = "xllforge",
+    help = "Greets someone by name",
+    thread_safe
+)]
+fn hello(name: String) -> String {
     format!("Hello, {name}!")
 }
 
-fn safe_div(a: f64, b: f64) -> Result<f64, XlError> {
+#[xl_fn(
+    name = "XF.SAFEDIV",
+    category = "xllforge",
+    help = "Divides a by b, or returns #DIV/0!",
+    thread_safe
+)]
+fn safediv(a: f64, b: f64) -> Result<f64, XlError> {
     if b == 0.0 {
         Err(XlError::Div0)
     } else {
@@ -23,10 +40,22 @@ fn safe_div(a: f64, b: f64) -> Result<f64, XlError> {
     }
 }
 
-fn sum(range: &[Vec<f64>]) -> f64 {
+#[xl_fn(
+    name = "XF.SUM",
+    category = "xllforge",
+    help = "Adds up a range of numbers",
+    thread_safe
+)]
+fn sum(range: Vec<Vec<f64>>) -> f64 {
     range.iter().flatten().sum()
 }
 
+#[xl_fn(
+    name = "XF.SEQ",
+    category = "xllforge",
+    help = "Returns a column with the numbers 1 to n",
+    thread_safe
+)]
 fn seq(n: i32) -> Result<Vec<f64>, XlError> {
     match usize::try_from(n) {
         Ok(1..=MAX_ROWS) => Ok((1..=n).map(f64::from).collect()),
@@ -34,163 +63,78 @@ fn seq(n: i32) -> Result<Vec<f64>, XlError> {
     }
 }
 
-fn add_or_default(x: f64, y: Option<f64>) -> f64 {
+#[xl_fn(
+    name = "XF.DEFAULT",
+    category = "xllforge",
+    help = "Adds y to x; y is 10 when omitted",
+    thread_safe
+)]
+fn default(x: f64, y: Option<f64>) -> f64 {
     x + y.unwrap_or(10.0)
 }
 
-xllforge::export_fn! {
-    fn xf_add(a: f64, b: f64) -> f64 {
-        boundary::number(|| add(a, b))
-    }
-
-    /// # Safety
-    /// Called by Excel with valid arguments.
-    unsafe fn xf_hello(name: LPXLOPER12) -> LPXLOPER12 {
-        boundary::value(|| {
-            // SAFETY: Excel keeps the argument valid during the call.
-            let name: String = unsafe { boundary::arg(name) }?;
-            Ok(hello(&name))
-        })
-    }
-
-    fn xf_safediv(a: f64, b: f64) -> LPXLOPER12 {
-        boundary::value(|| safe_div(a, b))
-    }
-
-    /// # Safety
-    /// Called by Excel with valid arguments.
-    unsafe fn xf_sum(range: LPXLOPER12) -> LPXLOPER12 {
-        boundary::value(|| {
-            // SAFETY: Excel keeps the argument valid during the call.
-            let range: Vec<Vec<f64>> = unsafe { boundary::arg(range) }?;
-            Ok(sum(&range))
-        })
-    }
-
-    /// # Safety
-    /// Called by Excel with valid arguments.
-    unsafe fn xf_seq(n: LPXLOPER12) -> LPXLOPER12 {
-        boundary::value(|| {
-            // SAFETY: Excel keeps the argument valid during the call.
-            seq(unsafe { boundary::arg(n) }?)
-        })
-    }
-
-    /// # Safety
-    /// Called by Excel with valid arguments.
-    unsafe fn xf_default(x: f64, y: LPXLOPER12) -> LPXLOPER12 {
-        boundary::value(|| {
-            // SAFETY: Excel keeps the argument valid during the call.
-            let y: Option<f64> = unsafe { boundary::arg(y) }?;
-            Ok(add_or_default(x, y))
-        })
-    }
-
-    fn xf_panic() -> LPXLOPER12 {
-        boundary::value(|| -> Result<f64, XlError> { panic!("deliberate panic from XF.PANIC") })
-    }
+// Returning a plain f64 would show #NUM! instead: a double cannot carry an error.
+#[xl_fn(
+    name = "XF.PANIC",
+    category = "xllforge",
+    help = "Panics on purpose; the cell shows #VALUE!",
+    thread_safe
+)]
+fn panic_demo() -> Result<f64, XlError> {
+    panic!("deliberate panic from XF.PANIC")
 }
 
 xllforge::addin! {
     name: "xllforge hello",
-    functions: [
-        FunctionSpec::new("xf_add", "XF.ADD")
-            .type_text("BBB$")
-            .args("a,b")
-            .category("xllforge")
-            .help("Adds two numbers"),
-        FunctionSpec::new("xf_hello", "XF.HELLO")
-            .type_text("QQ$")
-            .args("name")
-            .category("xllforge")
-            .help("Greets someone by name"),
-        FunctionSpec::new("xf_safediv", "XF.SAFEDIV")
-            .type_text("QBB$")
-            .args("a,b")
-            .category("xllforge")
-            .help("Divides a by b, or returns #DIV/0!"),
-        FunctionSpec::new("xf_sum", "XF.SUM")
-            .type_text("QQ$")
-            .args("range")
-            .category("xllforge")
-            .help("Adds up a range of numbers"),
-        FunctionSpec::new("xf_seq", "XF.SEQ")
-            .type_text("QQ$")
-            .args("n")
-            .category("xllforge")
-            .help("Returns a column with the numbers 1 to n"),
-        FunctionSpec::new("xf_default", "XF.DEFAULT")
-            .type_text("QBQ$")
-            .args("x,[y]")
-            .category("xllforge")
-            .help("Adds y to x; y is 10 when omitted"),
-        FunctionSpec::new("xf_panic", "XF.PANIC")
-            .type_text("Q$")
-            .category("xllforge")
-            .help("Panics on purpose; the cell shows #VALUE!"),
-    ],
+    functions: [add, hello, safediv, sum, seq, default, panic_demo],
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xllforge::{XlRef, XlValue, XLOPER12};
-
-    fn take(result: LPXLOPER12) -> XlValue {
-        // SAFETY: `result` comes from a thunk and is freed once.
-        unsafe {
-            let value = XlRef::from_ptr(result).to_value();
-            xlAutoFree12(result);
-            value
-        }
-    }
-
-    /// Runs `f` with an argument pointer holding `value`.
-    fn with_arg(value: impl xllforge::IntoXl, f: impl FnOnce(LPXLOPER12) -> LPXLOPER12) -> XlValue {
-        let arg = boundary::value(|| Ok(value));
-        let result = take(f(arg));
-        take(arg);
-        result
-    }
+    use xllforge::{FunctionSpec, XlFunction};
 
     #[test]
-    fn thunks_return_expected_values() {
-        let text = |s: &str| XlValue::Str(s.into());
-        assert_eq!(xf_add(2.0, 3.0), 5.0);
-        assert_eq!(take(xf_safediv(6.0, 3.0)), XlValue::Num(2.0));
-        assert_eq!(take(xf_safediv(1.0, 0.0)), XlValue::Err(XlError::Div0));
-        assert_eq!(take(xf_panic()), XlValue::Err(XlError::Value));
-
-        // SAFETY (all closures): the argument pointer is valid during the call.
-        assert_eq!(
-            with_arg("Kim", |p| unsafe { xf_hello(p) }),
-            text("Hello, Kim!")
-        );
-        let range = vec![vec![1.0, 2.0], vec![3.0, 4.0]];
-        assert_eq!(
-            with_arg(range, |p| unsafe { xf_sum(p) }),
-            XlValue::Num(10.0)
-        );
-        assert_eq!(
-            with_arg("x", |p| unsafe { xf_sum(p) }),
-            XlValue::Err(XlError::Value)
-        );
-        assert_eq!(
-            with_arg(4.0, |p| unsafe { xf_default(1.0, p) }),
-            XlValue::Num(5.0)
-        );
-        assert_eq!(
-            with_arg(0.0, |p| unsafe { xf_seq(p) }),
-            XlValue::Err(XlError::Num)
-        );
-        let XlValue::Multi(column) = with_arg(3.0, |p| unsafe { xf_seq(p) }) else {
-            panic!("expected an array");
+    fn registrations() {
+        let spec = |procedure: &'static str, name: &'static str, types: &'static str| {
+            FunctionSpec::new(procedure, name)
+                .type_text(types)
+                .category("xllforge")
         };
-        assert_eq!((column.rows(), column.cols()), (3, 1));
-        assert_eq!(column.get(2, 0), Some(&XlValue::Num(3.0)));
-
-        let null: *mut XLOPER12 = std::ptr::null_mut();
-        // SAFETY: null reads as a missing argument.
-        assert_eq!(take(unsafe { xf_default(1.0, null) }), XlValue::Num(11.0));
+        assert_eq!(
+            [
+                <add as XlFunction>::spec(),
+                <hello as XlFunction>::spec(),
+                <safediv as XlFunction>::spec(),
+                <sum as XlFunction>::spec(),
+                <seq as XlFunction>::spec(),
+                <default as XlFunction>::spec(),
+                <panic_demo as XlFunction>::spec(),
+            ],
+            [
+                spec("xf_add", "XF.ADD", "BBB$")
+                    .args("a,b")
+                    .help("Adds two numbers")
+                    .arg_help("First number")
+                    .arg_help("Second number"),
+                spec("xf_hello", "XF.HELLO", "QQ$")
+                    .args("name")
+                    .help("Greets someone by name"),
+                spec("xf_safediv", "XF.SAFEDIV", "QQQ$")
+                    .args("a,b")
+                    .help("Divides a by b, or returns #DIV/0!"),
+                spec("xf_sum", "XF.SUM", "QQ$")
+                    .args("range")
+                    .help("Adds up a range of numbers"),
+                spec("xf_seq", "XF.SEQ", "QQ$")
+                    .args("n")
+                    .help("Returns a column with the numbers 1 to n"),
+                spec("xf_default", "XF.DEFAULT", "QQQ$")
+                    .args("x,[y]")
+                    .help("Adds y to x; y is 10 when omitted"),
+                spec("xf_panic", "XF.PANIC", "Q$")
+                    .help("Panics on purpose; the cell shows #VALUE!"),
+            ]
+        );
     }
 }

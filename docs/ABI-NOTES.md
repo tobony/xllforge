@@ -71,3 +71,20 @@ targets. They also run on 64-bit Linux, but not on 32-bit Linux, where `f64` has
   unregistered until the add-in is loaded again.
 - The Function Wizard cuts off the end of the last argument description, so two
   spaces are appended to it.
+
+## Measured on Windows (2026-12-29)
+
+Environment: Windows 11 VM, rustc 1.101.0, Visual Studio Build Tools 2022
+(MSVC 14.44.35207, `link.exe`), Excel 2021 (16.0.20326) 64-bit.
+
+| Check | Result |
+|---|---|
+| `dumpbin /exports` on the i686 hello add-in | All 13 exports undecorated (`xlAutoOpen`, `xf_add`, ...). No `.def` file or `/EXPORT` argument is needed. |
+| `cargo xtask exports --forbid-decorated`, x64 and x86 | Pass |
+| `cargo xtask mock-test --target all` | Pass on x64 and x86: register, calls, `xlAutoFree12`, close, no leaks |
+| Real Excel 64-bit, `tests/excel-e2e/run.ps1` | 13 of 13 pass, debug and signed release builds |
+| `xlFree` after callbacks without `xlbitXLFree` | Works in real Excel (registration and unload succeed) |
+
+Not measured: 32-bit Excel. The x86 build is verified only with the mock
+host, which exercises the stdcall thunks, the export table and memory
+ownership, but is not Excel.

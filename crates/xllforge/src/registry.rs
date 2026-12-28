@@ -41,7 +41,7 @@ pub fn type_text(ret: AbiType, args: &[AbiType]) -> String {
 type Text = Cow<'static, str>;
 
 /// Describes one worksheet function.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionSpec {
     procedure: Text,
     name: Text,
@@ -148,6 +148,13 @@ impl FunctionSpec {
         }
         args
     }
+}
+
+/// A worksheet function defined with `#[xl_fn]`, which implements this for a
+/// hidden type with the function's name. Use it to build a list by hand:
+/// `<add as XlFunction>::spec()`.
+pub trait XlFunction {
+    fn spec() -> FunctionSpec;
 }
 
 /// Access to Excel's C API; replaced by a fake in tests.

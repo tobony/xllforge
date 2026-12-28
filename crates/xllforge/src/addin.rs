@@ -61,6 +61,9 @@ pub unsafe fn add_in_manager_info(action: LPXLOPER12, name: &str) -> LPXLOPER12 
 
 /// Generates the entry points Excel looks for in an XLL. Use once per add-in.
 ///
+/// `functions` lists either the paths of `#[xl_fn]` functions or, for functions
+/// exported by hand, [`FunctionSpec`] expressions:
+///
 /// ```
 /// use xllforge::FunctionSpec;
 ///
@@ -78,6 +81,12 @@ pub unsafe fn add_in_manager_info(action: LPXLOPER12, name: &str) -> LPXLOPER12 
 /// ```
 #[macro_export]
 macro_rules! addin {
+    (name: $name:expr, functions: [$($($function:ident)::+),* $(,)?] $(,)?) => {
+        $crate::addin! {
+            name: $name,
+            functions: [$(<$($function)::+ as $crate::XlFunction>::spec()),*],
+        }
+    };
     (name: $name:expr, functions: [$($function:expr),* $(,)?] $(,)?) => {
         $crate::export_fn! {
             #[allow(non_snake_case)]
