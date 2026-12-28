@@ -5,7 +5,7 @@
 mod hello;
 
 use hello::*;
-use xllforge::{boundary, IntoXl, XlError, XlRef, XlValue, LPXLOPER12};
+use xllforge::{boundary, IntoXl, XlArray, XlError, XlMatrix, XlRef, XlValue, LPXLOPER12};
 
 fn take(result: LPXLOPER12) -> XlValue {
     // SAFETY: `result` comes from a thunk and is freed once.
@@ -53,6 +53,20 @@ fn thunks_return_expected_values() {
     assert_eq!(seq(0.0), XlValue::Err(XlError::Num));
     assert_eq!(default(5.0, num(2.0)), num(7.0));
     assert_eq!(take(xf_panic()), XlValue::Err(XlError::Value));
+
+    let block = || boundary::matrix(|| XlMatrix::new(1, 2, vec![1.5, 2.0]));
+    // SAFETY: each block is valid until this thread returns the next one.
+    unsafe {
+        assert_eq!(xf_msum(block()), 3.5);
+        let scaled = boundary::matrix_arg(xf_scale(block(), 2.0)).unwrap();
+        assert_eq!(scaled.values(), [3.0, 4.0]);
+    }
+    let ratio = |a, b| call([a, b], |[a, b]| unsafe { xf_ratio(a, b) });
+    let row = |cells| XlArray::row(cells).into_xl();
+    assert_eq!(
+        ratio(num(6.0), row(vec![num(3.0), num(0.0)])),
+        row(vec![num(2.0), XlValue::Err(XlError::Div0)])
+    );
 
     // A null pointer reads as a missing argument.
     let null = std::ptr::null_mut();

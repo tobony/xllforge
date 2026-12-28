@@ -13,7 +13,26 @@ const CASES: &[(&str, &[&str], &str)] = &[
     ("XF.DEFAULT", &["5"], r#"{"num":15.0}"#),
     ("XF.DEFAULT", &["5", "2"], r#"{"num":7.0}"#),
     ("XF.PANIC", &[], r##"{"err":"#VALUE!"}"##),
+    ("XF.MSUM", &["[1,2;3,4]"], r#"{"num":10.0}"#),
+    ("XF.MSUM", &["7"], r#"{"num":7.0}"#),
+    ("XF.MSUM", &["[1,;3,4]"], r#"{"num":8.0}"#),
+    ("XF.MSUM", &["[1,s:x]"], r##"{"err":"#VALUE!"}"##),
+    ("XF.MSUM", &["fill:1000x100:0.5"], r#"{"num":50000.0}"#),
+    ("XF.SCALE", &["[1,2;3,4]", "10"], r#"{"multi":{"rows":2,"cols":2,"values":[{"num":10.0},{"num":20.0},{"num":30.0},{"num":40.0}]}}"#),
+    ("XF.SCALE", &["[1e308,1]", "1e10"], r##"{"multi":{"rows":1,"cols":2,"values":[{"err":"#NUM!"},{"num":10000000000.0}]}}"##),
+    ("XF.RATIO", &["6", "3"], r#"{"num":2.0}"#),
+    ("XF.RATIO", &["[1,2;3,s:x]", "[2,0;,1]"], r##"{"multi":{"rows":2,"cols":2,"values":[{"num":0.5},{"err":"#DIV/0!"},{"err":"#DIV/0!"},{"err":"#VALUE!"}]}}"##),
+    ("XF.RATIO", &["[1,2]", "2"], r#"{"multi":{"rows":1,"cols":2,"values":[{"num":0.5},{"num":1.0}]}}"#),
+    ("XF.RATIO", &["[1,2]", "[1;2]"], r##"{"err":"#VALUE!"}"##),
     ("XF.ADD", &["2", "3"], r#"{"num":5.0}"#),
+];
+
+/// One function for each way of passing values.
+#[rustfmt::skip]
+const REGISTRATIONS: &[(&str, &str)] = &[
+    ("XF.ADD", r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b"}"#),
+    ("XF.SCALE", r#"{"event":"register","procedure":"xf_scale","type_text":"K%K%B$","function":"XF.SCALE","args":"matrix,k"}"#),
+    ("XF.RATIO", r#"{"event":"register","procedure":"xf_ratio","type_text":"QQQ$","function":"XF.RATIO","args":"a,b"}"#),
 ];
 
 /// Arguments for xll-mock-host after the XLL path.
@@ -59,12 +78,13 @@ pub fn check(output: &str) -> Vec<Check> {
 
     add("open", r#"{"event":"open","result":1}"#, find("open"));
     // The registration order is up to the add-in.
-    let want = r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b"}"#;
-    let got = match lines.contains(&want) {
-        true => want.to_string(),
-        false => find("register"),
-    };
-    add("register XF.ADD", want, got);
+    for (function, want) in REGISTRATIONS {
+        let got = match lines.contains(want) {
+            true => want.to_string(),
+            false => find("register"),
+        };
+        add(&format!("register {function}"), want, got);
+    }
     // Calls that failed inside the host leave an error event instead, so
     // results are matched by position among both kinds.
     let is_result = |l: &&&str| l.starts_with(&event("call")) || l.starts_with(&event("error"));
@@ -103,9 +123,11 @@ mod tests {
     use super::*;
 
     fn good_output() -> String {
-        let mut out = String::from(
-            "{\"event\":\"register\",\"procedure\":\"xf_add\",\"type_text\":\"BBB$\",\"function\":\"XF.ADD\",\"args\":\"a,b\"}\r\n{\"event\":\"open\",\"result\":1}\r\n",
-        );
+        let mut out = String::new();
+        for (_, line) in REGISTRATIONS {
+            out += &format!("{line}\r\n");
+        }
+        out += "{\"event\":\"open\",\"result\":1}\r\n";
         for (function, _, result) in CASES {
             out += &format!(
                 "{{\"event\":\"call\",\"function\":\"{function}\",\"result\":{result}}}\r\n"

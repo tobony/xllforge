@@ -19,10 +19,13 @@ param(
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\excel-common.ps1')
 
 # Error cells arrive through COM as Int32 HRESULTs: 0x800A0000 + the CVErr code.
 $ErrDiv0 = -2146826281   # CVErr(2007), #DIV/0!
 $ErrValue = -2146826273  # CVErr(2015), #VALUE!
+$ErrNum = -2146826252    # CVErr(2036), #NUM!
+$ErrNA = -2146826246     # CVErr(2042), #N/A
 
 # Cell is where the formula goes. Expected maps cells to values; an Int32 is an
 # error code, because worksheet numbers always arrive as Double.
@@ -39,20 +42,49 @@ $cases = @(
     # Excel must still be alive and calculating after the panic.
     @{ Cell = 'A9'; Formula = '=XF.ADD(A1,A8*0+1)'; Expected = @(, @('A9', $ErrValue)) }
     @{ Cell = 'A10'; Formula = '=XF.ADD(20,22)'; Expected = @(, @('A10', 42.0)) }
+
+    # Blocks of numbers (K%).
+    @{ Cell = 'A11'; Formula = '=XF.MSUM(M1:N2)'; Expected = @(, @('A11', 10.0)) }
+    @{ Cell = 'A12'; Formula = '=XF.MSUM(M2)'; Expected = @(, @('A12', 3.0)) }
+    @{ Cell = 'A13'; Formula = '=XF.MSUM(M1:O2)'; Expected = @(, @('A13', 10.0)) }   # O is empty
+    @{ Cell = 'A14'; Formula = '=XF.MSUM(M1:N3)'; Expected = @(, @('A14', $ErrValue)) }   # M3 is text
+    @{ Cell = 'A15'; Formula = '=XF.MSUM(M4:N4)'; Expected = @(, @('A15', $ErrValue)) }   # M4 is #N/A
+    @{ Cell = 'A16'; Formula = '=XF.MSUM(XF.SCALE(XF.SCALE(M1:N2,2),XF.MSUM(XF.SCALE(M1:N2,10))))'
+        Expected = @(, @('A16', 2000.0)) }
+    @{ Cell = 'E1'; Formula = '=XF.SCALE(M1:N2,10)'
+        Expected = @(@('E1', 10.0), @('F1', 20.0), @('E2', 30.0), @('F2', 40.0)) }
+    @{ Cell = 'E4'; Formula = '=XF.SCALE(M2,10)'; Expected = @(, @('E4', 30.0)) }
+    @{ Cell = 'E6'; Formula = '=XF.SCALE({1E307,1},1E10)'; Expected = @(@('E6', $ErrNum), @('F6', 1e10)) }
+
+    # One call for a whole range, with errors per cell.
+    @{ Cell = 'H1'; Formula = '=XF.RATIO(M1:N2,M6:N7)'
+        Expected = @(@('H1', 0.5), @('I1', $ErrDiv0), @('H2', 1.5), @('I2', $ErrDiv0)) }
+    @{ Cell = 'H4'; Formula = '=XF.RATIO(M2:N4,2)'
+        Expected = @(@('H4', 1.5), @('I4', 2.0), @('H5', $ErrValue), @('I5', 2.5), @('H6', $ErrNA), @('I6', 3.0)) }
+    @{ Cell = 'H8'; Formula = '=XF.RATIO(6,M1:M2)'; Expected = @(@('H8', 6.0), @('H9', 2.0)) }
+    @{ Cell = 'A17'; Formula = '=XF.RATIO(6,3)'; Expected = @(, @('A17', 2.0)) }
+    @{ Cell = 'A18'; Formula = '=XF.RATIO(M1:N2,M1:M2)'; Expected = @(, @('A18', $ErrValue)) }
+
+    # 100,000 cells. The checks compare every cell with Excel's own result.
+    @{ Cell = 'EA1'; Formula = '=XF.SCALE(AA1:DV1000,2)'; Expected = @(@('EA1', 2054.0), @('HV1000', 2000252.0)) }
+    @{ Cell = 'IA1'; Formula = '=XF.RATIO(AA1:DV1000,4)'; Expected = @(, @('IA1', 256.75)) }
+    @{ Cell = 'A20'; Formula = '=SUM(ABS(EA1#-AA1:DV1000*2))'; Expected = @(, @('A20', 0.0)) }
+    @{ Cell = 'A21'; Formula = '=SUM(ABS(IA1#-AA1:DV1000/4))'; Expected = @(, @('A21', 0.0)) }
+    @{ Cell = 'A22'; Formula = '=XF.MSUM(AA1:DV1000)-SUM(AA1:DV1000)'; Expected = @(, @('A22', 0.0)) }
+    @{ Cell = 'A23'; Formula = '=ROWS(EA1#)*1000+COLUMNS(EA1#)'; Expected = @(, @('A23', 1000100.0)) }
 )
 
 if ($Formula) { $cases = @(@{ Cell = 'A1'; Formula = $Formula; Expected = @(, @('A1', $Expected)) }) }
 
-function Get-PeBitness([string]$Path) {
-    $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-    try {
-        $reader = New-Object System.IO.BinaryReader($stream)
-        $stream.Position = 0x3c
-        $stream.Position = $reader.ReadInt32() + 4
-        # 0x14c is x86; x64 and ARM64 Excel both load x64 add-ins.
-        if ($reader.ReadUInt16() -eq 0x14c) { return 32 } else { return 64 }
+# Input for the range functions.
+function Set-Inputs($Sheet) {
+    # N7 and column O stay empty.
+    $inputs = 'M1=1', 'N1=2', 'M2=3', 'N2=4', 'M3=text', 'N3=5', 'M4==NA()', 'N4=6', 'M6=2', 'N6=0', 'M7=2'
+    foreach ($entry in $inputs) {
+        [string]$cell, [string]$content = $entry -split '=', 2
+        $Sheet.Range($cell).Formula2 = $content
     }
-    finally { $stream.Dispose() }
+    $Sheet.Range('AA1:DV1000').Formula2 = '=ROW()*1000+COLUMN()'
 }
 
 function Format-Value($Value) {
@@ -68,67 +100,30 @@ function Test-Equal($Expected, $Actual) {
     return $Expected -ceq $Actual
 }
 
-Add-Type -Namespace XllForge -Name Native -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("user32.dll")]
-public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint processId);
-'@
-
 $results = New-Object System.Collections.ArrayList
 $summary = [ordered]@{
     ok = $false; passed = 0; failed = 0; excelVersion = $null; excelBitness = $null; xll = $XllPath; error = $null
 }
-$excel = $null
-$workbooks = $null
-$workbook = $null
+$session = $null
 $sheet = $null
-$ownProcess = $null
 
 try {
     $xll = (Resolve-Path -LiteralPath $XllPath).ProviderPath
     $summary.xll = $xll
 
-    $before = @(Get-Process -Name EXCEL -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    # New-Object always creates an instance; it never attaches to a running one.
-    $excel = New-Object -ComObject Excel.Application
-    [uint32]$excelPid = 0
-    [void][XllForge.Native]::GetWindowThreadProcessId([IntPtr]$excel.Hwnd, [ref]$excelPid)
-    if ($excelPid -eq 0) { throw 'cannot determine the process id of the new Excel instance' }
-    if ($before -contains [int]$excelPid) {
-        # Not ours: drop the reference without quitting.
-        [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel)
-        $excel = $null
-        throw "COM returned an Excel process that was already running (pid $excelPid); close it and retry"
-    }
-    $ownProcess = Get-Process -Id $excelPid
-    [void]$ownProcess.Handle   # opened now, so the id cannot be reused before cleanup
+    $session = Start-ExcelSession -Visible:$Visible
+    $summary.excelVersion = $session.Version
+    $summary.excelBitness = $session.Bitness
+    $sheet = $session.App.Workbooks.Add().Worksheets.Item(1)
+    Import-Xll $session $xll
 
-    $excel.DisplayAlerts = $false
-    $excel.Visible = [bool]$Visible
-    $summary.excelVersion = "$($excel.Version).$($excel.Build)"
-    $summary.excelBitness = Get-PeBitness (Join-Path $excel.Path 'EXCEL.EXE')
-    Write-Host "Excel $($summary.excelVersion), $($summary.excelBitness)-bit, pid $excelPid"
-
-    $xllBitness = Get-PeBitness $xll
-    if ($xllBitness -ne $summary.excelBitness) {
-        throw "the XLL is $xllBitness-bit but Excel is $($summary.excelBitness)-bit"
-    }
-    if (Get-Item -LiteralPath $xll -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) {
-        throw "the XLL carries the mark of the web, so Excel blocks it; run Unblock-File '$xll'"
-    }
-
-    $workbooks = $excel.Workbooks
-    $workbook = $workbooks.Add()
-    $sheet = $workbook.Worksheets.Item(1)
-    if (-not $excel.RegisterXLL($xll)) {
-        throw 'RegisterXLL returned false: Excel did not load the add-in (blocked by policy, missing runtime DLL, or xlAutoOpen failed)'
-    }
-
+    if (-not $Formula) { Set-Inputs $sheet }
     foreach ($case in $cases) {
         $case.Error = $null
         try { $sheet.Range($case.Cell).Formula2 = $case.Formula }
         catch { $case.Error = "cannot set formula: $($_.Exception.Message)" }
     }
-    $excel.CalculateFullRebuild()
+    $session.App.CalculateFullRebuild()
 
     foreach ($case in $cases) {
         foreach ($check in $case.Expected) {
@@ -157,20 +152,8 @@ catch {
     $summary.error = $_.Exception.Message
 }
 finally {
-    if ($null -ne $workbook) { try { $workbook.Close($false) } catch { } }
-    if ($null -ne $excel) { try { $excel.Quit() } catch { } }
-    foreach ($object in @($sheet, $workbook, $workbooks, $excel)) {
-        if ($null -ne $object) {
-            try { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) } catch { }
-        }
-    }
-    $cell = $null; $sheet = $null; $workbook = $null; $workbooks = $null; $excel = $null
-    # Range objects created on the fly are released by the garbage collector.
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
-    if ($null -ne $ownProcess -and -not $ownProcess.WaitForExit(10000)) {
-        Write-Host "Excel (pid $($ownProcess.Id)) did not quit within 10 s; killing it"
-        try { $ownProcess.Kill() } catch { }
-    }
+    $cell = $null; $sheet = $null
+    Stop-ExcelSession $session
 }
 
 $results | Format-Table -AutoSize | Out-String -Width 200 | Write-Host

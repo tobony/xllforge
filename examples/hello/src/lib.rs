@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use xllforge::{xl_fn, XlError, MAX_ROWS};
+use xllforge::{xl_fn, XlError, XlMatrix, MAX_ROWS};
 
 #[xl_fn(
     name = "XF.ADD",
@@ -84,9 +84,43 @@ fn panic_demo() -> Result<f64, XlError> {
     panic!("deliberate panic from XF.PANIC")
 }
 
+// XlMatrix arrives as one block of numbers, which is faster than XF.SUM.
+#[xl_fn(
+    name = "XF.MSUM",
+    category = "xllforge",
+    help = "Adds up a range of numbers, passed as one block",
+    thread_safe
+)]
+fn msum(matrix: XlMatrix) -> f64 {
+    matrix.values().iter().sum()
+}
+
+#[xl_fn(
+    name = "XF.SCALE",
+    category = "xllforge",
+    help = "Multiplies every cell of a range by k",
+    thread_safe
+)]
+fn scale(matrix: XlMatrix, k: f64) -> XlMatrix {
+    matrix.map(|x| x * k)
+}
+
+#[xl_fn(
+    name = "XF.RATIO",
+    category = "xllforge",
+    help = "Divides a by b, cell by cell when given ranges",
+    thread_safe,
+    broadcast
+)]
+fn ratio(a: f64, b: f64) -> Result<f64, XlError> {
+    safediv(a, b)
+}
+
 xllforge::addin! {
     name: "xllforge hello",
-    functions: [add, hello, safediv, sum, seq, default, panic_demo],
+    functions: [
+        add, hello, safediv, sum, seq, default, panic_demo, msum, scale, ratio,
+    ],
 }
 
 #[cfg(test)]
@@ -110,6 +144,9 @@ mod tests {
                 <seq as XlFunction>::spec(),
                 <default as XlFunction>::spec(),
                 <panic_demo as XlFunction>::spec(),
+                <msum as XlFunction>::spec(),
+                <scale as XlFunction>::spec(),
+                <ratio as XlFunction>::spec(),
             ],
             [
                 spec("xf_add", "XF.ADD", "BBB$")
@@ -134,6 +171,15 @@ mod tests {
                     .help("Adds y to x; y is 10 when omitted"),
                 spec("xf_panic", "XF.PANIC", "Q$")
                     .help("Panics on purpose; the cell shows #VALUE!"),
+                spec("xf_msum", "XF.MSUM", "BK%$")
+                    .args("matrix")
+                    .help("Adds up a range of numbers, passed as one block"),
+                spec("xf_scale", "XF.SCALE", "K%K%B$")
+                    .args("matrix,k")
+                    .help("Multiplies every cell of a range by k"),
+                spec("xf_ratio", "XF.RATIO", "QQQ$")
+                    .args("a,b")
+                    .help("Divides a by b, cell by cell when given ranges"),
             ]
         );
     }
