@@ -64,7 +64,9 @@ fn show(xlfn: i32, args: &mut [LPXLOPER12]) -> String {
     text
 }
 
-fn who() -> LPXLOPER12 {
+/// `label` keeps the linker from merging the exported functions. Excel would then see
+/// one address registered several times, and use the last type text for all of them.
+fn who(label: &str) -> LPXLOPER12 {
     boundary::value(|| {
         let (status, mut caller) = excel(sys::xlfCaller, &mut []);
         if status != sys::xlretSuccess {
@@ -75,20 +77,20 @@ fn who() -> LPXLOPER12 {
         let name = show(sys::xlSheetNm, &mut [&mut caller]);
         let id = show(sys::xlSheetId, &mut [&mut caller]);
         free(&mut caller);
-        Ok(format!("{text} name={name} id={id}"))
+        Ok(format!("{label}: {text} name={name} id={id}"))
     })
 }
 
 /// # Safety
 /// `arg` must be an argument from Excel.
-unsafe fn reference(arg: LPXLOPER12) -> LPXLOPER12 {
+unsafe fn reference(label: &str, arg: LPXLOPER12) -> LPXLOPER12 {
     boundary::value(|| {
         // SAFETY: per the contract.
         let text = unsafe { describe(&arg.read_unaligned()) };
         // SAFETY: as above.
         let kind = unsafe { arg.read_unaligned() }.base_type();
         if kind & (sys::xltypeRef | sys::xltypeSRef) == 0 {
-            return Ok(text);
+            return Ok(format!("{label}: {text}"));
         }
         let id = show(sys::xlSheetId, &mut [arg]);
         let (status, mut cells) = excel(sys::xlCoerce, &mut [arg]);
@@ -103,7 +105,7 @@ unsafe fn reference(arg: LPXLOPER12) -> LPXLOPER12 {
         };
         let uncalced = UNCALCED.load(Ordering::SeqCst);
         Ok(format!(
-            "{text} id={id} coerced={cells} failed so far={uncalced}"
+            "{label}: {text} id={id} coerced={cells} failed so far={uncalced}"
         ))
     })
 }
@@ -159,16 +161,17 @@ export_fn! {
         };
         addin::auto_open(|| vec![
             spec("p_who", "P.WHO", "Q"),
-            spec("p_who", "P.WHO.SAFE", "Q$"),
+            spec("p_who_safe", "P.WHO.SAFE", "Q$"),
             spec("p_who_macro", "P.WHO.MACRO", "Q#"),
             spec("p_who_block", "P.WHO.BLOCK", "QK%$"),
             spec("p_ref", "P.REF", "QU"),
-            spec("p_ref", "P.REF.SAFE", "QU$"),
-            spec("p_ref", "P.REF.VOLATILE", "QU!"),
-            spec("p_ref", "P.REF.VOLATILE.SAFE", "QU$!"),
+            spec("p_ref_safe", "P.REF.SAFE", "QU$"),
+            spec("p_ref_volatile", "P.REF.VOLATILE", "QU!"),
+            spec("p_ref_both", "P.REF.VOLATILE.SAFE", "QU$!"),
             spec("p_cost", "P.COST", "Q$"),
             spec("p_zero", "P.ZERO", "Q"),
-            spec("p_zero", "P.ZERO.NOARGS", "Q").args(" "),
+            spec("p_twice", "P.TWICE.FIRST", "Q"),
+            spec("p_twice", "P.TWICE.LAST", "QQ"),
             spec("p_zero_number", "P.ZERO.NUMBER", "B"),
             spec("p_slow", "P.SLOW", "QQ$"),
         ])
@@ -183,10 +186,14 @@ export_fn! {
         unsafe { addin::auto_free(oper) }
     }
 
-    fn p_who() -> LPXLOPER12 { who() }
+    fn p_who() -> LPXLOPER12 { who("Q") }
 
-    // Registering one procedure both with and without `#` makes all its names fail.
-    fn p_who_macro() -> LPXLOPER12 { who() }
+    fn p_who_safe() -> LPXLOPER12 { who("Q$") }
+
+    fn p_who_macro() -> LPXLOPER12 { who("Q#") }
+
+    /// Two names and type texts for one procedure.
+    fn p_twice() -> LPXLOPER12 { boundary::value(|| Ok("called")) }
 
     fn p_zero() -> LPXLOPER12 {
         ZERO.fetch_add(1, Ordering::SeqCst);
@@ -200,14 +207,36 @@ export_fn! {
 
     /// # Safety
     /// Called by Excel.
-    unsafe fn p_who_block(_a: *const sys::FP12) -> LPXLOPER12 { who() }
+    unsafe fn p_who_block(_a: *const sys::FP12) -> LPXLOPER12 { who("QK%$") }
 
     /// # Safety
     /// Called by Excel.
     unsafe fn p_ref(arg: LPXLOPER12) -> LPXLOPER12 {
         // SAFETY: Excel passes a valid argument.
-        unsafe { reference(arg) }
+        unsafe { reference("QU", arg) }
     }
+
+    /// # Safety
+    /// Called by Excel.
+    unsafe fn p_ref_safe(arg: LPXLOPER12) -> LPXLOPER12 {
+        // SAFETY: Excel passes a valid argument.
+        unsafe { reference("QU$", arg) }
+    }
+
+    /// # Safety
+    /// Called by Excel.
+    unsafe fn p_ref_volatile(arg: LPXLOPER12) -> LPXLOPER12 {
+        // SAFETY: Excel passes a valid argument.
+        unsafe { reference("QU!", arg) }
+    }
+
+    /// # Safety
+    /// Called by Excel.
+    unsafe fn p_ref_both(arg: LPXLOPER12) -> LPXLOPER12 {
+        // SAFETY: Excel passes a valid argument.
+        unsafe { reference("QU$!", arg) }
+    }
+
 
     /// Returns its argument after 20 ms, or #N/A for a negative number.
     ///

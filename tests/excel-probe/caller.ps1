@@ -34,7 +34,7 @@ try {
     $other.Activate()
 
     Write-Host '--- functions without arguments'
-    foreach ($f in 'P.ZERO', 'P.ZERO.NOARGS', 'P.ZERO.NUMBER') { Show 'no argument' 'B3' "=$f()" }
+    foreach ($f in 'P.ZERO', 'P.ZERO.NUMBER', 'P.TWICE.FIRST') { Show 'no argument' 'B3' "=$f()" }
 
     Write-Host '--- caller'
     foreach ($f in 'P.WHO', 'P.WHO.SAFE', 'P.WHO.MACRO') { Show 'one cell' 'B3' "=$f()" }
