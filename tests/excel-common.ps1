@@ -65,9 +65,11 @@ function Import-Xll($Session, [string]$Xll) {
 function Stop-ExcelSession($Session) {
     if ($null -eq $Session) { return }
     try { foreach ($book in @($Session.App.Workbooks)) { $book.Close($false) } } catch { }
+    # A normally started Excel does not exit if references are left when it is told to quit.
+    $book = $null
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
     try { $Session.App.Quit() } catch { }
     try { [void][System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($Session.App) } catch { }
-    $book = $null
     $Session.App = $null
     [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
     # Usually 1 to 5 s, but a normally started Excel can take longer.

@@ -63,8 +63,27 @@ public static string[] Describe(uint pid) {
 }
 '@
 
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+
+# Reads the message box that Excel shows, if any, and presses its first button.
+function Close-ExcelDialog([int]$ProcessId) {
+    $automation = [System.Windows.Automation.AutomationElement]
+    $isOurs = New-Object System.Windows.Automation.PropertyCondition($automation::ProcessIdProperty, $ProcessId)
+    $isDialog = New-Object System.Windows.Automation.PropertyCondition($automation::ClassNameProperty, 'NUIDialog')
+    $both = New-Object System.Windows.Automation.AndCondition($isOurs, $isDialog)
+    $dialog = $automation::RootElement.FindFirst('Descendants', $both)
+    if ($null -eq $dialog) { return }
+    $all = @($dialog.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition))
+    $text = @($all | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '')='$($_.Current.Name)'" }) -join '; '
+    $button = $all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+        $_.Current.ClassName -eq 'NetUIButton' -and $_.Current.IsEnabled } | Select-Object -First 1
+    if ($null -ne $button) { $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    return "$($dialog.Current.Name): $text"
+}
+
 # Starts excel.exe normally with an empty CSV file, so that a workbook window exists to
-# attach to. The result works with Stop-ExcelSession.
+# attach to. The result works with Stop-ExcelSession. Dialogs has the text of the message
+# boxes that Excel showed; they are answered with their first button.
 function Start-ExcelNormally([string]$WorkDir, [int]$TimeoutSeconds = 60) {
     $exe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe').'(default)'
     $csv = Join-Path $WorkDir "start-$([Guid]::NewGuid().ToString('N').Substring(0, 8)).csv"
@@ -72,7 +91,7 @@ function Start-ExcelNormally([string]$WorkDir, [int]$TimeoutSeconds = 60) {
     # /x: a separate process, even if another Excel is running.
     $process = Start-Process -FilePath $exe -ArgumentList '/x', "`"$csv`"" -PassThru
     [void]$process.Handle
-    $session = @{ App = $null; Process = $process; Version = $null; Bitness = 0 }
+    $session = @{ App = $null; Process = $process; Version = $null; Bitness = 0; Dialogs = @() }
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     while ($null -eq $session.App) {
         if ($process.HasExited) { throw "Excel (pid $($process.Id)) exited with code $($process.ExitCode)" }
@@ -84,6 +103,10 @@ function Start-ExcelNormally([string]$WorkDir, [int]$TimeoutSeconds = 60) {
         Start-Sleep -Milliseconds 500
         # Excel refuses calls while it is still starting.
         try { $session.App = [XllForge.Windows]::ExcelWindow($process.Id).Application } catch { }
+        if ($null -eq $session.App) {
+            $text = Close-ExcelDialog $process.Id
+            if ($text) { $session.Dialogs += $text }
+        }
     }
     while ($true) {
         try { if ($session.App.Ready) { break } } catch { }
@@ -101,7 +124,9 @@ function Start-ExcelNormally([string]$WorkDir, [int]$TimeoutSeconds = 60) {
 function Get-FormulaValue($Session, [string]$Formula) {
     $cell = $Session.App.ActiveSheet.Range('C3')
     $cell.Formula2 = $Formula
-    return $cell.Value2
+    $value = $cell.Value2
+    $cell = $null
+    return $value
 }
 
 $ExcelKeys = 'Software\Microsoft\Office\16.0\Excel\Options', 'Software\Microsoft\Office\16.0\Excel\Add-in Manager'
