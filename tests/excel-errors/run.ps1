@@ -134,6 +134,7 @@ try {
     [void]$sheet.Range('L1:M2').Clear()
 
     Write-Host "--- $Cells failing cells, $Recalculations recalculations"
+    $sheet.Range('A1').Value2 = 10
     $app.Calculation = -4135   # manual
     $app.ScreenUpdating = $false
     $log = $book.Worksheets.Add()
@@ -168,6 +169,16 @@ try {
     Check 'message, cell and error belong together' $right "$($rows[1, 3]): $($rows[1, 5])"
     Check 'entries come from different cells' ($distinct.Count -gt 900) $distinct.Count
     Check 'Excel still calculates' ($sheet.Evaluate('XF.ADD(2,3)') -eq 5) 'XF.ADD'
+
+    [void]$log.Cells.Clear()
+    foreach ($kind in 'failing', 'healthy', 'failing', 'healthy') {
+        $offset = if ($kind -eq 'failing') { 1000 } else { 0 }
+        $sheet.Range("P1:P$Cells").Formula2 = "=XF.HEAD(ROW()/1000000+$offset)"
+        $app.CalculateFull()
+        $watch.Restart()
+        for ($i = 0; $i -lt 50; $i++) { $app.CalculateFull() }
+        Write-Host "      $kind cells: $([Math]::Round($watch.Elapsed.TotalMilliseconds / 50, 1)) ms per recalculation"
+    }
 
     Write-Host '--- debug output'
     $listener = New-Object DebugListener
