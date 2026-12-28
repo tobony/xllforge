@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<IntelliSense xmlns="http://schemas.excel-dna.net/intellisense/1.0">
+  <FunctionInfo>
+    <Function Name="A.ONE" Description="a &lt; b &amp; &quot;c&quot;&#13;&#10;2nd | line">
+      <Argument Name="x" Description="한글 'x'" />
+      <Argument Name="[y]" Description="last" />
+    </Function>
+    <Function Name="A.NOW" Description="" />
+    <Function Name="A.TWO" Description="">
+      <Argument Name="x_1" Description="" />
+    </Function>
+    <Function Name="A.MANY" Description="tab&#9;, control �">
+      <Argument Name="a1" Description="help 1" />
+      <Argument Name="a2" Description="help 2" />
+      <Argument Name="a3" Description="help 3" />
+      <Argument Name="a4" Description="help 4" />
+      <Argument Name="a5" Description="help 5" />
+      <Argument Name="a6" Description="help 6" />
+      <Argument Name="a7" Description="help 7" />
+      <Argument Name="a8" Description="help 8" />
+      <Argument Name="a9" Description="help 9" />
+      <Argument Name="a10" Description="help 10" />
+      <Argument Name="a11" Description="help 11" />
+      <Argument Name="a12" Description="help 12" />
+      <Argument Name="a13" Description="help 13" />
+      <Argument Name="a14" Description="help 14" />
+      <Argument Name="a15" Description="help 15" />
+      <Argument Name="a16" Description="help 16" />
+      <Argument Name="a17" Description="help 17" />
+      <Argument Name="a18" Description="help 18" />
+      <Argument Name="a19" Description="help 19" />
+      <Argument Name="a20" Description="help 20" />
+      <Argument Name="a21" Description="help 21" />
+      <Argument Name="a22" Description="help 22" />
+      <Argument Name="a23" Description="help 23" />
+      <Argument Name="a24" Description="help 24" />
+      <Argument Name="a25" Description="help 25" />
+      <Argument Name="a26" Description="help 26" />
+      <Argument Name="a27" Description="help 27" />
+      <Argument Name="a28" Description="help 28" />
+      <Argument Name="a29" Description="help 29" />
+      <Argument Name="a30" Description="help 30" />
+      <Argument Name="a31" Description="help 31" />
+      <Argument Name="a32" Description="help 32" />
+      <Argument Name="a33" Description="help 33" />
+      <Argument Name="a34" Description="help 34" />
+      <Argument Name="a35" Description="help 35" />
+      <Argument Name="a36" Description="help 36" />
+      <Argument Name="a37" Description="help 37" />
+      <Argument Name="a38" Description="help 38" />
+      <Argument Name="a39" Description="help 39" />
+      <Argument Name="a40" Description="help 40" />
+    </Function>
+  </FunctionInfo>
+</IntelliSense>

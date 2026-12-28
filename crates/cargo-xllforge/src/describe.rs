@@ -368,21 +368,21 @@ mod tests {
 
     #[test]
     fn intellisense_format() {
-        let want = r#"<?xml version="1.0" encoding="utf-8"?>
-<IntelliSense xmlns="http://schemas.excel-dna.net/intellisense/1.0">
-  <FunctionInfo>
-    <Function Name="A.ONE" Description="a &lt; b &amp; &quot;c&quot;&#13;&#10;2nd | line">
-      <Argument Name="x" Description="한글 'x'" />
-      <Argument Name="[y]" Description="last" />
-    </Function>
-    <Function Name="A.NOW" Description="" />
-    <Function Name="A.TWO" Description="">
-      <Argument Name="x_1" Description="" />
-    </Function>
-  </FunctionInfo>
-</IntelliSense>
-"#;
-        assert_eq!(Format::IntelliSense.render("x", &sample()), want);
+        // tests/intellisense-e2e reads the same file with the parser of Excel-DNA.
+        let want = include_str!("../tests/data/escaping.intellisense.xml");
+        let names: Vec<String> = (1..=40).map(|i| format!("a{i}")).collect();
+        let helps: Vec<String> = (1..=40).map(|i| format!("help {i}")).collect();
+        let helps: Vec<&str> = helps.iter().map(String::as_str).collect();
+        let many = event(
+            "A.MANY",
+            &names.join(","),
+            "",
+            "tab\t, control \u{1}",
+            &helps,
+        );
+        let mut functions = sample();
+        functions.extend(parse_events(&many).unwrap());
+        assert_eq!(Format::IntelliSense.render("x", &functions), want);
         assert_eq!(
             xml("a\u{1}b\u{0}\u{ffff}\t"),
             "a\u{fffd}b\u{fffd}\u{fffd}&#9;"

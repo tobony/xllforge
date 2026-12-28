@@ -10,6 +10,8 @@
 .PARAMETER Excel
     Also loads the 64-bit add-in in Excel, which must be 64-bit and closed, then
     installs and uninstalls it for the current user.
+.PARAMETER IntelliSense
+    Also runs tests\intellisense-e2e with the 64-bit add-in, which needs the internet.
 .PARAMETER Thumbprint
     Also signs with this certificate, without verifying its chain.
 .EXAMPLE
@@ -20,6 +22,7 @@ param(
     [string]$WorkDir = (Join-Path $env:TEMP "xllforge-tool-e2e-$PID"),
     [string]$Thumbprint,
     [switch]$Excel,
+    [switch]$IntelliSense,
     [switch]$Keep
 )
 
@@ -70,6 +73,13 @@ try {
     }
     Assert-VersionInfo ''
 
+    Invoke-Native 'describe' { cargo xllforge describe --format markdown -o FUNCTIONS.md }
+    if ([IO.File]::ReadAllText("$PWD\FUNCTIONS.md") -notmatch '=DEMO\.ADD\(a, b\)') { throw 'DEMO.ADD is not in FUNCTIONS.md' }
+    foreach ($xll in $xlls) {
+        $file = "$PWD\" + ($xll -replace '\.xll$', '.intellisense.xml')
+        if ([IO.File]::ReadAllText($file) -notmatch 'Name="b" Description="Second number"') { throw "no description of b in $file" }
+    }
+
     # Changed metadata must reach the file without a clean build.
     $manifest = [IO.File]::ReadAllText("$PWD\Cargo.toml")
     $manifest = $manifest.Replace('# authors = ["Your name or company"]', 'authors = ["Example Ltd <a@example.com>"]')
@@ -88,6 +98,11 @@ try {
         }
         Assert-VersionInfo 'Example Ltd'
         Invoke-Native 'package --no-build' { cargo xllforge package --no-build }
+    }
+    if ($IntelliSense) {
+        Invoke-Native 'IntelliSense' {
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$repo\tests\intellisense-e2e\run.ps1" -XllPath $xlls[0]
+        }
     }
     if ($Excel) {
         Invoke-Native 'Excel' {
