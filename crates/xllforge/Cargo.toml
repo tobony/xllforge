@@ -15,3 +15,8 @@ macros = ["dep:xllforge-macros"]
 [dependencies]
 xllforge-sys = { workspace = true }
 xllforge-macros = { workspace = true, optional = true }
+
+# Measures FP12 behaviour in real Excel; see docs/ABI-NOTES.md.
+[[example]]
+name = "fp12_probe"
+crate-type = ["cdylib"]
