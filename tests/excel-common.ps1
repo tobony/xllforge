@@ -70,8 +70,15 @@ function Stop-ExcelSession($Session) {
     $book = $null
     $Session.App = $null
     [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
-    if (-not $Session.Process.WaitForExit(10000)) {
-        Write-Host "Excel (pid $($Session.Process.Id)) did not quit within 10 s; killing it"
+    # Usually 1 to 5 s, but a normally started Excel can take longer.
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    if ($Session.Process.WaitForExit(60000)) {
+        if ($watch.Elapsed.TotalSeconds -gt 10) {
+            Write-Host "Excel (pid $($Session.Process.Id)) took $([int]$watch.Elapsed.TotalSeconds) s to quit"
+        }
+    }
+    else {
+        Write-Host "Excel (pid $($Session.Process.Id)) did not quit within 60 s; killing it"
         try { $Session.Process.Kill() } catch { }
     }
 }

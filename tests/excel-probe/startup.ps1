@@ -62,6 +62,28 @@ try {
         Show "Installed = $installed, after exit"
     }
     $quoted = "/R `"$one`""
+
+    # Unticking an add-in that was loaded at startup.
+    Restore-ExcelRegistry $before
+    Set-ItemProperty -LiteralPath $options -Name OPEN -Value $quoted
+    $session = Start-ExcelNormally $work
+    try {
+        foreach ($addIn in $session.App.AddIns) { if ($addIn.FullName -eq $one) { $addIn.Installed = $false } }
+    }
+    finally { $addIn = $null; Stop-ExcelSession $session }
+    Show 'unticked in a normal session, after exit'
+
+    # Changes made by another program while Excel runs.
+    Restore-ExcelRegistry $before
+    $session = Start-ExcelNormally $work
+    try { Set-ItemProperty -LiteralPath $options -Name OPEN -Value $quoted }
+    finally { Stop-ExcelSession $session }
+    Show 'OPEN added while Excel was running, after exit'
+    $session = Start-ExcelNormally $work
+    try { Remove-ItemProperty -LiteralPath $options -Name OPEN }
+    finally { Stop-ExcelSession $session }
+    Show 'OPEN removed while Excel was running, after exit'
+
     Test-Start '/R and quotes' @{ OPEN = $quoted }
     Test-Start 'quotes only' @{ OPEN = "`"$one`"" }
     Test-Start 'gap: OPEN1 without OPEN' @{ OPEN1 = $quoted }
