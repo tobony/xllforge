@@ -3,7 +3,7 @@
 
 use crate::abi::*;
 use crate::dispatch::{self, Kind, Returned, Slot};
-use crate::value::{json_str, payload, OwnedOper, Value};
+use crate::value::{json_str, payload, OwnedFp12, OwnedOper, Value};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -196,7 +196,7 @@ fn coerce(value: &Value, mask: u32) -> Option<Value> {
         return Some(value.clone());
     }
     if mask & (XLTYPE_NUM | XLTYPE_INT) != 0 {
-        return to_num(value).map(Value::Num);
+        return value.to_num().map(Value::Num);
     }
     match value {
         Value::Num(n) if mask & XLTYPE_STR != 0 => Some(Value::Str(n.to_string())),
@@ -205,16 +205,6 @@ fn coerce(value: &Value, mask: u32) -> Option<Value> {
         }
         Value::Num(n) if mask & XLTYPE_BOOL != 0 => Some(Value::Bool(*n != 0.0)),
         _ => None,
-    }
-}
-
-fn to_num(value: &Value) -> Option<f64> {
-    match value {
-        Value::Num(n) => Some(*n),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        Value::Str(s) => s.trim().parse().ok().filter(|n: &f64| n.is_finite()),
-        Value::Missing | Value::Nil => Some(0.0),
-        Value::Err(_) | Value::Multi { .. } => None,
     }
 }
 
@@ -337,23 +327,35 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
         lock(host).emit("call", &fields);
     };
 
-    // Trailing arguments that were not given arrive as missing. `opers` owns
-    // the memory behind the Q pointers and outlives the call.
+    // Trailing arguments that were not given arrive as missing. `opers` and
+    // `blocks` own the memory behind the pointers and outlive the call.
     let mut opers: Vec<OwnedOper> = (0..kinds.len())
         .map(|i| OwnedOper::new(args.get(i).unwrap_or(&Value::Missing)))
         .collect();
+    let mut blocks = Vec::new();
     let mut slots = Vec::with_capacity(kinds.len());
     for (i, kind) in kinds.iter().enumerate() {
         let arg = args.get(i).unwrap_or(&Value::Missing);
         match (kind, arg) {
-            (Kind::Q, _) => slots.push(Slot::Q(&mut opers[i].oper)),
+            (Kind::Q, _) => slots.push(Slot::P((&raw mut opers[i].oper).cast())),
+            (Kind::K, _) => match OwnedFp12::new(arg) {
+                Some(mut block) => {
+                    slots.push(Slot::P(block.as_mut_ptr().cast()));
+                    // Moves the Vec, not the memory it owns.
+                    blocks.push(block);
+                }
+                None => {
+                    emit(&Value::Err(ERR_VALUE));
+                    return Ok(());
+                }
+            },
             // Excel converts B arguments itself and does not call the function
             // when that fails; an error value is passed through to the cell.
             (Kind::B, Value::Err(_)) => {
                 emit(arg);
                 return Ok(());
             }
-            (Kind::B, _) => match to_num(arg) {
+            (Kind::B, _) => match arg.to_num() {
                 Some(n) => slots.push(Slot::B(n)),
                 None => {
                     emit(&Value::Err(ERR_VALUE));
@@ -364,12 +366,23 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
     }
 
     // SAFETY: the slots follow the registered type text, which describes the
-    // export per this function's contract; `opers` keeps the pointers valid.
+    // export per this function's contract; `opers` and `blocks` keep the
+    // pointers valid.
     let returned = unsafe { dispatch::call(reg.address as *const c_void, ret, &slots) }
         .ok_or("more than 4 arguments")?;
     let result = match returned {
         Returned::B(n) => {
             emit(&Value::Num(n));
+            return Ok(());
+        }
+        // Excel copies the block and never gives it back.
+        Returned::K(p) => {
+            // SAFETY: the add-in returned a block that stays valid until its
+            // next call.
+            match unsafe { Value::read_fp12(p) } {
+                Ok(v) => emit(&v),
+                Err(e) => lock(host).error(&format!("{name} returned an invalid value: {e}")),
+            }
             return Ok(());
         }
         // Excel shows #NUM! for a null result pointer.
@@ -437,6 +450,23 @@ mod tests {
         assert!(ECHOED.lock().unwrap().remove(&(p as usize)).is_some());
         FREED.fetch_add(1, Ordering::SeqCst);
     }
+    /// Returns its argument, or null if the last cell is not positive.
+    extern "system" fn same(p: *mut Fp12) -> *mut Fp12 {
+        // SAFETY: the host passes valid blocks.
+        let last = unsafe {
+            let cells = (*p).rows as usize * (*p).columns as usize;
+            p.cast::<f64>().add(cells).read()
+        };
+        if last > 0.0 {
+            p
+        } else {
+            std::ptr::null_mut()
+        }
+    }
+    extern "system" fn empty_block() -> *mut Fp12 {
+        static EMPTY: [i32; 4] = [0; 4];
+        EMPTY.as_ptr().cast_mut().cast()
+    }
     extern "system" fn null() -> *mut Xloper12 {
         std::ptr::null_mut()
     }
@@ -448,6 +478,8 @@ mod tests {
             "xf_add" => Some(add as *const () as usize),
             "xf_echo" => Some(echo as *const () as usize),
             "xf_null" => Some(null as *const () as usize),
+            "xf_same" => Some(same as *const () as usize),
+            "xf_empty" => Some(empty_block as *const () as usize),
             "xlAutoFree12" => Some(free12 as *const () as usize),
             _ => None,
         };
@@ -564,6 +596,41 @@ mod tests {
             r#"{"event":"free","count":2}"#,
             r##"{"event":"call","function":"XF.NULL","result":{"err":"#NUM!"}}"##,
             r#"{"event":"unregister","function":"XF.ADD"}"#,
+        ];
+        assert_eq!(*lines.lock().unwrap(), want);
+    }
+
+    #[test]
+    fn calls_with_numeric_blocks() {
+        let (host, lines) = new_host();
+        register(&host, "xf_same", "K%K%$", "SAME");
+        register(&host, "xf_empty", "K%", "EMPTY");
+        lines.lock().unwrap().clear();
+        let call = |name: &str, args: &[&str]| {
+            let args: Vec<Value> = args.iter().map(|a| Value::parse_arg(a).unwrap()).collect();
+            // SAFETY: the type texts above match the functions.
+            unsafe { call_function(&host, name, &args) }.unwrap();
+        };
+        call("SAME", &["[1,;3,4]"]);
+        call("SAME", &["5"]);
+        call("SAME", &["0"]);
+        call("SAME", &["[1,s:x]"]);
+        call("SAME", &[]);
+        assert!(!lock(&host).failed());
+        call("EMPTY", &[]);
+        assert!(lock(&host).failed());
+        let same =
+            |result: &str| format!(r#"{{"event":"call","function":"SAME","result":{result}}}"#);
+        let want = [
+            same(
+                r#"{"multi":{"rows":2,"cols":2,"values":[{"num":1.0},{"num":0.0},{"num":3.0},{"num":4.0}]}}"#,
+            ),
+            same(r#"{"multi":{"rows":1,"cols":1,"values":[{"num":5.0}]}}"#),
+            same(r##"{"err":"#NUM!"}"##),
+            same(r##"{"err":"#VALUE!"}"##),
+            same(r##"{"err":"#VALUE!"}"##),
+            r#"{"event":"error","message":"EMPTY returned an invalid value: invalid FP12: 0x0"}"#
+                .into(),
         ];
         assert_eq!(*lines.lock().unwrap(), want);
     }

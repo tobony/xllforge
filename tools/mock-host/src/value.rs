@@ -127,8 +127,46 @@ impl Value {
         })
     }
 
+    /// Reads a block an add-in returned as `K%`. Null is `#NUM!`, as in Excel.
+    ///
+    /// # Safety
+    /// `p` must be null or point to an FP12 (of any alignment) with all its cells.
+    pub unsafe fn read_fp12(p: *const Fp12) -> Result<Value, String> {
+        if p.is_null() {
+            return Ok(Value::Err(ERR_NUM));
+        }
+        // SAFETY: the header is readable per this function's contract.
+        let Fp12 { rows, columns } = unsafe { p.read_unaligned() };
+        // Excel itself does not check this; a 0x0 block crashes it.
+        let (Ok(rows @ 1..=MAX_ROWS), Ok(cols @ 1..=MAX_COLS)) =
+            (usize::try_from(rows), usize::try_from(columns))
+        else {
+            return Err(format!("invalid FP12: {rows}x{columns}"));
+        };
+        let count = rows.checked_mul(cols).ok_or("FP12 too large")?;
+        // SAFETY: the cells directly follow the header, which is one double long.
+        let cell = |i| unsafe { p.cast::<f64>().add(1 + i).read_unaligned() };
+        let values = (0..count).map(|i| Value::Num(cell(i))).collect();
+        Ok(Value::Multi { rows, cols, values })
+    }
+
+    /// The number Excel puts into a `B` or `K%` argument. Text counts if it is a
+    /// number, and an empty cell is 0.
+    pub fn to_num(&self) -> Option<f64> {
+        match self {
+            Value::Num(n) => Some(*n),
+            Value::Bool(b) => Some(f64::from(u8::from(*b))),
+            Value::Str(s) => s.trim().parse().ok().filter(|n: &f64| n.is_finite()),
+            Value::Missing | Value::Nil => Some(0.0),
+            Value::Err(_) | Value::Multi { .. } => None,
+        }
+    }
+
     /// Parses the ARG syntax of the command line.
     pub fn parse_arg(s: &str) -> Result<Value, String> {
+        if let Some(fill) = s.strip_prefix("fill:") {
+            return parse_fill(fill).ok_or_else(|| format!("cannot parse argument {s:?}"));
+        }
         if let Some(inner) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
             let grid: Vec<Vec<&str>> = split_quoted(inner, ';')
                 .into_iter()
@@ -153,6 +191,18 @@ impl Value {
         }
         parse_scalar(s)
     }
+}
+
+/// `<rows>x<cols>:<value>`
+fn parse_fill(s: &str) -> Option<Value> {
+    let (size, cell) = s.split_once(':')?;
+    let (rows, cols) = size.split_once('x')?;
+    let (rows, cols) = (rows.parse().ok()?, cols.parse().ok()?);
+    if !(1..=MAX_ROWS).contains(&rows) || !(1..=MAX_COLS).contains(&cols) {
+        return None;
+    }
+    let values = vec![parse_scalar(cell).ok()?; rows.checked_mul(cols)?];
+    Some(Value::Multi { rows, cols, values })
 }
 
 /// Splits on `sep` outside double quotes.
@@ -232,6 +282,38 @@ impl OwnedOper {
     /// Address of the payload, if the value has one.
     pub fn payload(&self) -> Option<usize> {
         payload(&self.oper)
+    }
+}
+
+/// A host-side FP12.
+pub struct OwnedFp12(Vec<f64>);
+
+impl OwnedFp12 {
+    /// `None` when Excel would show `#VALUE!` instead of calling the function:
+    /// for an omitted argument, text that is not a number, or any error.
+    pub fn new(value: &Value) -> Option<Self> {
+        let single = std::slice::from_ref(value);
+        let (rows, cols, cells) = match value {
+            Value::Missing => return None,
+            Value::Multi { rows, cols, values } => (*rows, *cols, values.as_slice()),
+            _ => (1, 1, single),
+        };
+        let mut block = Vec::with_capacity(1 + cells.len());
+        block.push(0.0);
+        for cell in cells {
+            block.push(cell.to_num()?);
+        }
+        let header = Fp12 {
+            rows: rows as i32,
+            columns: cols as i32,
+        };
+        // SAFETY: the first element has the size of the header.
+        unsafe { block.as_mut_ptr().cast::<Fp12>().write(header) };
+        Some(Self(block))
+    }
+
+    pub fn as_mut_ptr(&mut self) -> *mut Fp12 {
+        self.0.as_mut_ptr().cast()
     }
 }
 
@@ -323,6 +405,46 @@ mod tests {
                 values: vec![Value::Str("a;b,c".into()), Value::Bool(true), Value::Nil]
             })
         );
+    }
+
+    #[test]
+    fn parses_filled_arrays() {
+        let value = Value::parse_arg("fill:2x3:1.5");
+        assert_eq!(value, Value::parse_arg("[1.5,1.5,1.5;1.5,1.5,1.5]"));
+        for bad in [
+            "fill:",
+            "fill:2:1",
+            "fill:0x1:1",
+            "fill:1x16385:1",
+            "fill:2x2:x",
+        ] {
+            assert!(Value::parse_arg(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn fp12_round_trip() {
+        let block = |arg: &str| OwnedFp12::new(&Value::parse_arg(arg).unwrap());
+        for (arg, want) in [
+            ("[1,2,3;4,5,6]", "[1,2,3;4,5,6]"),
+            ("7", "[7]"),
+            ("[1,;true,s:2]", "[1,0;1,2]"),
+        ] {
+            let mut block = block(arg).unwrap();
+            // SAFETY: `block` is alive.
+            let read = unsafe { Value::read_fp12(block.as_mut_ptr()) };
+            assert_eq!(read, Value::parse_arg(want), "{arg}");
+        }
+        for refused in ["missing", "s:x", "[1,s:x]", "[1,#N/A]", "#N/A"] {
+            assert!(block(refused).is_none(), "{refused}");
+        }
+        // SAFETY: null is allowed, and an invalid header is not followed.
+        unsafe {
+            assert_eq!(Value::read_fp12(std::ptr::null()), Ok(Value::Err(ERR_NUM)));
+            for (rows, columns) in [(0, 0), (-1, 1), (1, 16_385)] {
+                assert!(Value::read_fp12(&Fp12 { rows, columns }).is_err());
+            }
+        }
     }
 
     #[test]

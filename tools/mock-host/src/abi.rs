@@ -83,6 +83,20 @@ const _: () = assert!(align_of::<Xloper12>() == 8);
 const _: () = assert!(std::mem::offset_of!(Xloper12, xltype) == 24);
 const _: () = assert!(std::mem::offset_of!(XlArray, rows) == size_of::<*mut Xloper12>());
 
+/// Limits of a worksheet.
+pub const MAX_ROWS: usize = 1_048_576;
+pub const MAX_COLS: usize = 16_384;
+
+/// Header of a numeric block; `rows * columns` doubles follow it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Fp12 {
+    pub rows: i32,
+    pub columns: i32,
+}
+
+const _: () = assert!(size_of::<Fp12>() == size_of::<f64>());
+
 impl Xloper12 {
     pub const fn nil() -> Self {
         Self {

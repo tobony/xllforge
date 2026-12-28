@@ -1,6 +1,6 @@
 //! Calls a worksheet function through a raw address, by type text.
 
-use crate::abi::Xloper12;
+use crate::abi::{Fp12, Xloper12};
 use std::ffi::c_void;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -9,31 +9,43 @@ pub enum Kind {
     B,
     /// Pointer to an XLOPER12.
     Q,
+    /// `K%`, pointer to an FP12.
+    K,
 }
 
+/// One argument. All pointers are passed the same way, whatever they point to.
 pub enum Slot {
     B(f64),
-    Q(*mut Xloper12),
+    P(*mut c_void),
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Returned {
     B(f64),
     Q(*mut Xloper12),
+    K(*mut Fp12),
 }
 
 /// Splits a type text such as `QBQ$` into its return kind and argument kinds.
 pub fn parse_type_text(text: &str) -> Result<(Kind, Vec<Kind>), String> {
     // Trailing modifiers: volatile, thread-safe, macro-sheet, cluster-safe.
     let core = text.trim_end_matches(['!', '$', '#', '&']);
-    let mut kinds = core
-        .chars()
-        .map(|c| match c {
-            'B' => Ok(Kind::B),
-            'Q' => Ok(Kind::Q),
-            c => Err(format!("unsupported type {c:?} in type text {text:?}")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut chars = core.chars().peekable();
+    let mut kinds = Vec::new();
+    while let Some(c) = chars.next() {
+        let large = chars.next_if_eq(&'%').is_some();
+        kinds.push(match (c, large) {
+            ('B', false) => Kind::B,
+            ('Q', false) => Kind::Q,
+            ('K', true) => Kind::K,
+            _ => {
+                let percent = if large { "%" } else { "" };
+                return Err(format!(
+                    "unsupported type \"{c}{percent}\" in type text {text:?}"
+                ));
+            }
+        });
+    }
     if kinds.is_empty() {
         return Err(format!("no return type in type text {text:?}"));
     }
@@ -68,8 +80,8 @@ macro_rules! dispatch {
             [] => dispatch!(@call $f, $ret, $($v: $t),*),
             [Slot::B($next), rest @ ..] =>
                 dispatch!($f, $ret, rest, ($($v: $t,)* $next: f64), ($($more)*)),
-            [Slot::Q($next), rest @ ..] =>
-                dispatch!($f, $ret, rest, ($($v: $t,)* $next: *mut Xloper12), ($($more)*)),
+            [Slot::P($next), rest @ ..] =>
+                dispatch!($f, $ret, rest, ($($v: $t,)* $next: *mut c_void), ($($more)*)),
         }
     };
 }
@@ -83,6 +95,7 @@ pub unsafe fn call(f: *const c_void, ret: Kind, slots: &[Slot]) -> Option<Return
     match ret {
         Kind::B => dispatch!(f, f64, slots, (), (a b c d)).map(Returned::B),
         Kind::Q => dispatch!(f, *mut Xloper12, slots, (), (a b c d)).map(Returned::Q),
+        Kind::K => dispatch!(f, *mut Fp12, slots, (), (a b c d)).map(Returned::K),
     }
 }
 
@@ -93,11 +106,13 @@ mod tests {
 
     #[test]
     fn type_text() {
-        use Kind::{B, Q};
+        use Kind::{B, K, Q};
         assert_eq!(parse_type_text("BBB$"), Ok((B, vec![B, B])));
         assert_eq!(parse_type_text("Q"), Ok((Q, vec![])));
         assert_eq!(parse_type_text("QQBQB!#"), Ok((Q, vec![Q, B, Q, B])));
-        for bad in ["", "$", "BU", "QBBBBB", "1Q"] {
+        assert_eq!(parse_type_text("K%K%B$"), Ok((K, vec![K, B])));
+        assert_eq!(parse_type_text("BK%QK%"), Ok((B, vec![K, Q, K])));
+        for bad in ["", "$", "BU", "QBBBBB", "1Q", "K", "BK", "Q%", "%K"] {
             assert!(parse_type_text(bad).is_err(), "{bad}");
         }
     }
@@ -151,7 +166,7 @@ mod tests {
             let slots: Vec<Slot> = kinds.iter().zip(&mut opers).enumerate()
                 .map(|(i, (k, op))| match k {
                     Kind::B => Slot::B((i + 1) as f64),
-                    Kind::Q => Slot::Q(op),
+                    _ => Slot::P(std::ptr::from_mut(op).cast()),
                 })
                 .collect();
             let want = [0.0, 1.0, 12.0, 123.0, 1234.0][kinds.len()];
