@@ -14,8 +14,8 @@ cargo xtask package
 This builds both targets in release mode, checks the exports and writes to `dist/`:
 
 - `win-x64/xllforge-hello.xll` and `win-x86/xllforge-hello.xll`
-- `xllforge-hello-<version>-win-x64.zip` and `...-win-x86.zip`, with the licences and
-  an [installer](INSTALL.md) for the users
+- `xllforge-hello-<version>-win-x64.zip` and `...-win-x86.zip`, with the licences,
+  the [descriptions](INTELLISENSE.md) and an [installer](INSTALL.md) for the users
 - `SHA256SUMS` for the four files above
 
 Use `-p <package>` for another add-in in the workspace.

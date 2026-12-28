@@ -1,7 +1,7 @@
 # The `cargo xllforge` tool
 
-Creates, builds, checks, packages, installs and signs add-ins in any cargo project.
-Building, installing and signing need Windows; `new` and `exports` work everywhere.
+Creates, builds, checks, describes, packages, installs and signs add-ins in any cargo project.
+Building, describing, installing and signing need Windows; `new` and `exports` work everywhere.
 
 ```text
 cargo install --git https://github.com/tobony/xllforge cargo-xllforge
@@ -34,12 +34,37 @@ checkout instead, for working on xllforge itself.
 ## build
 
 ```text
-cargo xllforge build [--release] [--target x64|x86|all] [-p <package>]
+cargo xllforge build [--release] [--target x64|x86|all] [--no-intellisense] [-p <package>]
 ```
 
 Writes `dist/win-x64/<name>.xll` for 64-bit Excel and `dist/win-x86/<name>.xll` for
 32-bit Excel. The default is both. If a Rust target is missing, the message contains
 the `rustup target add` command to run.
+
+Next to each XLL it writes `<name>.intellisense.xml`, the descriptions for
+[argument help while typing](INTELLISENSE.md). For this it loads the XLL, as `describe` does.
+`--no-intellisense` skips that.
+
+## describe
+
+```text
+cargo xllforge describe [<file.xll>] [--format json|markdown|intellisense] [-o <file>] [-p <package>]
+```
+
+Prints the functions that a built add-in registers: worksheet name, category, description,
+and name and description of each argument. Without a file it takes the XLL in `dist/` that has
+the bitness of the tool, usually `win-x64`. Build it first.
+
+| Format | Use |
+|---|---|
+| `json` (default) | For other programs |
+| `markdown` | A function reference for your users |
+| `intellisense` | The file that `build` writes, see [INTELLISENSE.md](INTELLISENSE.md) |
+
+The tool loads the XLL in a separate process and calls `xlAutoOpen` with a stand-in for
+Excel. So the result is what Excel would receive, for functions of `#[xl_fn]`, for those
+registered by hand and for the `diagnostics` functions. It does not need Excel. Use it only
+with add-ins you trust, because their code runs.
 
 ## exports
 
@@ -53,7 +78,7 @@ fails for names such as `_xlAutoOpen@0`, which Excel does not find.
 ## package
 
 ```text
-cargo xllforge package [--no-build] [-p <package>]
+cargo xllforge package [--no-build] [--no-intellisense] [-p <package>]
 ```
 
 Builds both targets in release mode, checks the exports and writes one zip per target
@@ -61,7 +86,8 @@ and `SHA256SUMS` to `dist/`. The zips contain the files `LICENSE`, `LICENSE.md`,
 `LICENSE.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE` that exist in the package
 directory or the workspace root, and an installer for users without cargo: `install.cmd`,
 `uninstall.cmd`, their PowerShell scripts and `README.txt`. See [INSTALL.md](INSTALL.md).
-`--no-build` uses the XLLs already in `dist/`.
+The descriptions of `build` are included, unless `--no-intellisense` is given.
+`--no-build` uses the files already in `dist/`.
 
 ## install, uninstall
 

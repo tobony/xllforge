@@ -20,6 +20,9 @@ only your own account is changed. You can delete the zip and the extracted folde
 
 Windows may ask for confirmation before it runs a downloaded `install.cmd`.
 
+To see the descriptions of the functions while you type, you need one more add-in; see
+[argument help while typing](INTELLISENSE.md#for-users).
+
 ### Messages of the installer
 
 | Message | What to do |
@@ -82,8 +85,8 @@ override all of this; ask the administrators.
 ## For authors
 
 `cargo xllforge package` puts these files into each zip, next to the `.xll` and the
-licences: `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1`, `README.txt`.
-They contain the package name and version. There is nothing to configure.
+licences: `install.cmd`, `install.ps1`, `uninstall.cmd`, `uninstall.ps1`, `README.txt`, and
+`<package>.intellisense.xml` for [argument help while typing](INTELLISENSE.md). The scripts contain the package name and version. There is nothing to configure.
 
 While developing:
 
@@ -145,5 +148,5 @@ locks a loaded `.xll` and writes its own list when it closes after a change.
 
 ### Uninstallation
 
-Removes the entry from both keys, for every Office version, then the `.xll` and the
-uninstaller, and the folder if it is empty.
+Removes the entry from both keys, for every Office version, then the `.xll`, its
+`.intellisense.xml` and the uninstaller, and the folder if it is empty.

@@ -24,6 +24,7 @@ Early development; nothing is released yet.
 | Error messages, `LASTERROR` and `ERRORS` | Tested in 64-bit Excel; x86 with the mock host |
 | `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
 | Installer in release zips | Tested with 64-bit Excel 2021, started normally |
+| Argument help while typing | Tested in 64-bit Excel with Excel-DNA IntelliSense 1.9.0; not in 32-bit Excel |
 | Packaging and signing | Work with a self-signed test certificate; no trusted certificate yet |
 | GitHub release workflow | Written, not yet run |
 
@@ -111,6 +112,11 @@ properties of the `.xll`. `cargo xllforge package` makes zip files for distribut
 double-click `install.cmd`; see [docs/INSTALL.md](docs/INSTALL.md).
 All commands and the version information are described in [docs/TOOL.md](docs/TOOL.md).
 
+The build also writes `myaddin.intellisense.xml`. With the free add-in Excel-DNA IntelliSense,
+users see your `help` and argument descriptions while they type; see
+[docs/INTELLISENSE.md](docs/INTELLISENSE.md). `cargo xllforge describe --format markdown`
+prints a function reference.
+
 xllforge is pre-1.0. Add `rev = "<commit>"` to both xllforge dependencies in
 `Cargo.toml` to pin a known-good commit.
 
@@ -157,6 +163,7 @@ Notes:
 
 - [The `cargo xllforge` tool](docs/TOOL.md)
 - [Installing an add-in](docs/INSTALL.md)
+- [Argument help while typing](docs/INTELLISENSE.md)
 - [Error details](docs/ERRORS.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)

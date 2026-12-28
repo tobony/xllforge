@@ -38,7 +38,9 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    dialog, and downloaded files are blocked. Add a small installer command
    that copies the file, clears the internet-zone mark on request, and
    registers it to load at Excel start, with a matching uninstall.
-5. **Argument help while typing.** Registration already carries function and
+5. **Done (2026-12-29): argument help while typing.** See [INTELLISENSE.md](INTELLISENSE.md);
+   verified in 64-bit Excel with Excel-DNA IntelliSense 1.9.0, for x86 only that the
+   descriptions equal the registrations. Original plan: Registration already carries function and
    argument descriptions for the Function Wizard. Also generate the metadata
    file that the free Excel-DNA IntelliSense add-in reads, so tooltips appear
    in the cell. Confirm the file format before implementing.

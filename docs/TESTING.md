@@ -86,6 +86,7 @@ More scripts drive real Excel. They are not part of the regression run:
 | `tests\excel-soak\run.ps1 -XllPath <xll>` | Recalculates matrix formulas 600 times (`-Recalculations`) and fails if Excel's memory keeps growing |
 | `tests\excel-errors\run.ps1 -XllPath <xll>` | Error log: order after edits, 20,000 failing cells on all threads, memory, renamed workbook, debug output. Close DebugView first |
 | `tests\install-e2e\run.ps1` | Install and uninstall, see below |
+| `tests\intellisense-e2e\run.ps1` | Argument help with the real Excel-DNA IntelliSense, see below |
 | `tests\excel-perf\run.ps1` | Benchmark, see [PERF.md](PERF.md) |
 | `tests\excel-probe\fp12.ps1` | Measures how Excel treats `FP12` values, for [ABI-NOTES.md](ABI-NOTES.md). `-InvalidHeaders` crashes the Excel it started |
 | `tests\excel-probe\caller.ps1` | Measures `xlfCaller` and reference arguments, for [ABI-NOTES.md](ABI-NOTES.md) |
@@ -113,13 +114,39 @@ process and evaluates `=XF.ADD(2,3)`. It also covers upgrade, other add-ins, wro
 running Excel, the mark of the web and the developer commands. At the end it restores
 Excel's list of add-ins and fails if anything is different.
 
+## Argument help while typing
+
+`cargo test -p cargo-xllforge` covers the output of `describe`, and `mock-test` compares it
+with the registrations of both builds. The full check needs 64-bit Excel, closed, the
+internet and an unlocked desktop, and takes about two minutes:
+
+```powershell
+cargo xtask build --release --target x64
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\intellisense-e2e\run.ps1
+```
+
+It downloads the official parser and add-in of Excel-DNA IntelliSense 1.9.0 to a temporary
+folder, and stops if their SHA-256 is not the recorded one. Then it
+
+- reads the description file with that parser and compares it with the events of the mock host,
+- loads both add-ins into Excel, in both orders, and checks the log of the IntelliSense add-in,
+- types `=XF.ADD(2,` and reads the tooltip from the screen. The tooltip is a picture without
+  text for UI Automation, so this uses the text recognition of Windows, which must include
+  English. Only letters and digits are compared,
+- repeats this without the description file, where no tooltip may appear, and compares with
+  Excel's own Function Arguments dialog.
+
+**Leave mouse and keyboard alone while it runs.** It types only while its own Excel has the
+focus and fails otherwise. `-XllPath` tests another add-in, `-Screenshots <folder>` keeps
+the pictures. Nothing is registered, and all downloads are deleted.
+
 ## Everything on a Windows VM
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\vm-build.ps1 -Excel
 ```
 
-This pulls, builds both targets, checks exports and version information, and runs
+This pulls, builds both targets, checks exports, version information and descriptions, and runs
 layer 3. With `-Excel` it
 also runs layer 4 with the XLL that matches the installed Office. `-NoPull` tests the
 working tree as it is.
@@ -136,8 +163,8 @@ then creates, builds, checks and packages an add-in outside the repository:
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\tool-e2e\run.ps1 -Excel -Thumbprint <sha1>
 ```
 
-`-Excel` loads the result in 64-bit Excel. `-Thumbprint` signs it with a certificate
-from the Windows store, which may be [self-signed](RELEASING.md). Both are optional.
+`-Excel` loads the result in 64-bit Excel. `-IntelliSense` runs the check of argument help. `-Thumbprint` signs it with a certificate
+from the Windows store, which may be [self-signed](RELEASING.md). All are optional.
 
 To try a single function of any add-in in real Excel:
 

@@ -52,9 +52,10 @@ add-in code must compile under `#![forbid(unsafe_code)]` once the macro exists.
 | `crates/xllforge` | `xllforge` | Safe values and conversions, registration table, `xlAuto*` lifecycle, return-memory ownership, panic guard. Re-exports the macro. |
 | `crates/xllforge-macros` | `xllforge-macros` | `#[xl_fn]` (phase 4). |
 | `crates/xllforge-build` | `xllforge-build` | Build-script helper: writes a `.res` file with VERSIONINFO and links it into the `cdylib`. No dependencies, no `rc.exe`. |
-| `crates/cargo-xllforge` | `cargo-xllforge` | `cargo xllforge new/build/exports/package/install/uninstall/sign` for any add-in project. No dependencies; `src/json.rs` reads `cargo metadata`. |
+| `crates/xllforge-host` | `xllforge-host` | The fake Excel as a library: loads an XLL, answers callbacks, reports JSON events. Shared by the mock host and the tool. No dependencies, not even `xllforge-sys`. |
+| `crates/cargo-xllforge` | `cargo-xllforge` | `cargo xllforge new/build/describe/exports/package/install/uninstall/sign` for any add-in project. Depends only on `xllforge-host`; `src/json.rs` reads `cargo metadata`. |
 | `examples/hello` | `xllforge-hello` | Example add-in, `cdylib`. |
-| `tools/mock-host` | `xll-mock-host` | Fake Excel host exe for ABI tests without Excel. |
+| `tools/mock-host` | `xll-mock-host` | Command line of `xllforge-host`, for ABI tests without Excel. |
 | `xtask` | `xtask` | `mock-test`, plus the commands of `cargo-xllforge` with the hello add-in as the default. |
 
 ## Phase 1 public surface (manual registration)
@@ -192,6 +193,28 @@ User guide: `docs/ERRORS.md`. Code: `failure.rs`, `errors.rs`, `diagnostics.rs`,
 - The build script prints no `rerun-if-changed`, so cargo reruns it when any file of
   the package changes, including `Cargo.toml`.
 
+## Descriptions and IntelliSense
+
+User guide and file format: `docs/INTELLISENSE.md`. Code: `src/describe.rs`.
+
+- The metadata comes from running `xlAutoOpen` in `xllforge-host`. Embedding it at compile
+  time would allow reading any bitness on any system, but would miss `FunctionSpec`
+  expressions and the diagnostics functions, whose texts exist only at run time. The
+  descriptions must not differ from what Excel receives.
+- The XLL is loaded in a child process: the tool starts itself with the hidden command
+  `__registrations`. A crash is reported as an error, the XLL is not locked afterwards, and
+  output of the add-in cannot mix with the result. The child prints the events of the mock
+  host contract below.
+- The add-in looks for `MdCallBack12` in the executable, so each program that uses
+  `xllforge-host` exports it with `xllforge_host::export_callback()` in its build script. A
+  library cannot do that for its users.
+- One XLL describes both targets, see the user guide. `mock-test` checks for both that the
+  descriptions equal the registrations.
+- `build` deletes an old description file before it writes a new one, and the installer
+  deletes the installed one if a new version has none. An old file would be wrong silently.
+- Spaces at the end of a text are removed: `xlfRegister` gets two extra ones after the last
+  description, because the Function Wizard cuts it off.
+
 ## Installer
 
 User guide and behaviour: `docs/INSTALL.md`. Code: `crates/cargo-xllforge/templates` and
@@ -226,7 +249,7 @@ xll-mock-host <path-to-xll> [--call NAME ARG...]... [--close]
 ```
 
 - Output: JSON lines on stdout. `{"event":"open","result":1}`,
-  `{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b"}`,
+  `{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b","category":"xllforge","help":"Adds two numbers","arg_help":["First number","Second number  "]}`,
   `{"event":"call","function":"XF.ADD","result":{"num":5.0}}`,
   `{"event":"free","count":N}`, `{"event":"close","result":1}`.
 - `--call` looks the function up by worksheet name, resolves the procedure
