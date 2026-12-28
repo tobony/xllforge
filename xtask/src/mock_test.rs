@@ -25,6 +25,18 @@ const CASES: &[(&str, &[&str], &str)] = &[
     ("XF.RATIO", &["[1,2]", "2"], r#"{"multi":{"rows":1,"cols":2,"values":[{"num":0.5},{"num":1.0}]}}"#),
     ("XF.RATIO", &["[1,2]", "[1;2]"], r##"{"err":"#VALUE!"}"##),
     ("XF.ADD", &["2", "3"], r#"{"num":5.0}"#),
+    // The n-th call comes from cell An, so the messages are those of the calls above.
+    ("XF.HEAD", &["10"], r#"{"num":1021.5550119995273}"#),
+    ("XF.HEAD", &["150"], r##"{"err":"#NUM!"}"##),
+    ("XF.LASTERROR", &[], r#"{"str":"XF.HEAD, [Mock]Sheet1!A23: pressure 150 MPa is outside 0..100"}"#),
+    ("XF.LASTERROR", &["ref:A3"], r#"{"str":"XF.SAFEDIV, [Mock]Sheet1!A3: cannot divide 1 by 0"}"#),
+    ("XF.LASTERROR", &["ref:A4"], r#"{"str":""}"#),
+    ("XF.LASTERROR", &["ref:A1:A9"], r#"{"str":"XF.PANIC, [Mock]Sheet1!A9: panic: deliberate panic from XF.PANIC (<place>)"}"#),
+    ("XF.LASTERROR", &["5"], r##"{"err":"#VALUE!"}"##),
+    ("XF.RATIO", &["[1,2;3,s:x]", "[0,1;,1]"], r##"{"multi":{"rows":2,"cols":2,"values":[{"err":"#DIV/0!"},{"num":2.0},{"err":"#DIV/0!"},{"err":"#VALUE!"}]}}"##),
+    ("XF.HELLO", &["#N/A"], r##"{"err":"#N/A"}"##),
+    ("XF.ERRORS", &["2"], r##"{"multi":{"rows":2,"cols":5,"values":[{"str":"<time>"},{"str":"XF.RATIO"},{"str":"[Mock]Sheet1!A29"},{"str":"#DIV/0!"},{"str":"row 1, column 1: cannot divide 1 by 0 (2 other cells failed)"},{"str":"<time>"},{"str":"XF.HEAD"},{"str":"[Mock]Sheet1!A23"},{"str":"#NUM!"},{"str":"pressure 150 MPa is outside 0..100"}]}}"##),
+    ("XF.ERRORS", &["0"], r##"{"err":"#NUM!"}"##),
 ];
 
 /// One function for each way of passing values.
@@ -33,6 +45,8 @@ const REGISTRATIONS: &[(&str, &str)] = &[
     ("XF.ADD", r#"{"event":"register","procedure":"xf_add","type_text":"BBB$","function":"XF.ADD","args":"a,b"}"#),
     ("XF.SCALE", r#"{"event":"register","procedure":"xf_scale","type_text":"K%K%B$","function":"XF.SCALE","args":"matrix,k"}"#),
     ("XF.RATIO", r#"{"event":"register","procedure":"xf_ratio","type_text":"QQQ$","function":"XF.RATIO","args":"a,b"}"#),
+    ("XF.LASTERROR", r#"{"event":"register","procedure":"xllforge_last_error","type_text":"QU!","function":"XF.LASTERROR","args":"[cell]"}"#),
+    ("XF.ERRORS", r#"{"event":"register","procedure":"xllforge_errors","type_text":"QQ!","function":"XF.ERRORS","args":"[count]"}"#),
 ];
 
 /// Arguments for xll-mock-host after the XLL path.
@@ -56,6 +70,33 @@ impl Check {
     pub fn passed(&self) -> bool {
         self.want == self.got
     }
+}
+
+/// Replaces times by `<time>` and source locations by `<place>`.
+fn hide_variable(line: &str) -> String {
+    let texts: Vec<String> = line
+        .split('"')
+        .map(|text| {
+            let time = |(i, b): (usize, u8)| match i {
+                4 | 7 => b == b'-',
+                10 => b == b' ',
+                13 | 16 => b == b':',
+                19 => b == b'.',
+                _ => b.is_ascii_digit(),
+            };
+            if text.len() == 23 && text.bytes().enumerate().all(time) {
+                return "<time>".into();
+            }
+            match text.split_once("lib.rs:") {
+                Some((before, position)) if position.ends_with(')') => {
+                    let start = before.rfind('(').unwrap_or(before.len());
+                    format!("{}(<place>)", &before[..start])
+                }
+                _ => text.to_string(),
+            }
+        })
+        .collect();
+    texts.join("\"")
 }
 
 /// Compares the output of the mock host with the expectations. The host writes
@@ -93,7 +134,9 @@ pub fn check(output: &str) -> Vec<Check> {
         add(
             &format!("{function}({})", args.join(", ")),
             &format!(r#"{{"event":"call","function":"{function}","result":{result}}}"#),
-            results.next().map_or("(no output)", |l| *l).to_string(),
+            results
+                .next()
+                .map_or("(no output)".into(), |l| hide_variable(l)),
         );
     }
     let after_hello = lines
@@ -147,6 +190,13 @@ mod tests {
     #[test]
     fn accepts_the_expected_output() {
         assert_eq!(failures(&good_output()), [""; 0]);
+    }
+
+    #[test]
+    fn hides_what_differs_between_runs() {
+        let line = r#"{"a":"2026-12-29 06:40:00.123","b":"panic: x (a\\src\\lib.rs:9:5)","c":"y"}"#;
+        let want = r#"{"a":"<time>","b":"panic: x (<place>)","c":"y"}"#;
+        assert_eq!(hide_variable(line), want);
     }
 
     #[test]

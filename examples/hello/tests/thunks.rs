@@ -68,6 +68,15 @@ fn thunks_return_expected_values() {
         row(vec![num(2.0), XlValue::Err(XlError::Div0)])
     );
 
+    let head = |p| call([num(p)], |[p]| unsafe { xf_head(p) });
+    assert_eq!(head(0.0), num(0.0));
+    assert_eq!(head(150.0), XlValue::Err(XlError::Num));
+    let last = &xllforge::errors::recent(1)[0];
+    assert_eq!(
+        last.to_string(),
+        "XF.HEAD: pressure 150 MPa is outside 0..100"
+    );
+
     // A null pointer reads as a missing argument.
     let null = std::ptr::null_mut();
     let omitted = call([num(5.0)], |[x]| unsafe { xf_default(x, null) });

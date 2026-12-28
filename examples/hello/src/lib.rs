@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use xllforge::{xl_fn, XlError, XlMatrix, MAX_ROWS};
+use xllforge::{xl_fn, XlError, XlFailure, XlMatrix, MAX_ROWS};
 
 #[xl_fn(
     name = "XF.ADD",
@@ -32,12 +32,33 @@ fn hello(name: String) -> String {
     help = "Divides a by b, or returns #DIV/0!",
     thread_safe
 )]
-fn safediv(a: f64, b: f64) -> Result<f64, XlError> {
+fn safediv(a: f64, b: f64) -> Result<f64, XlFailure> {
     if b == 0.0 {
-        Err(XlError::Div0)
-    } else {
-        Ok(a / b)
+        // The cell shows #DIV/0!, and =XF.LASTERROR() the message.
+        return Err(XlFailure::new(
+            XlError::Div0,
+            format!("cannot divide {a} by 0"),
+        ));
     }
+    Ok(a / b)
+}
+
+const MAX_PRESSURE: f64 = 100.0;
+
+#[xl_fn(
+    name = "XF.HEAD",
+    category = "xllforge",
+    help = "Height in m of the water column that causes a pressure",
+    thread_safe,
+    args(pressure = "Pressure in MPa, 0 to 100")
+)]
+fn head(pressure: f64) -> Result<f64, XlFailure> {
+    if !(0.0..=MAX_PRESSURE).contains(&pressure) {
+        let message = format!("pressure {pressure} MPa is outside 0..{MAX_PRESSURE}");
+        return Err(XlFailure::new(XlError::Num, message));
+    }
+    // Density of water at 20 degrees Celsius in kg/m3, standard gravity in m/s2.
+    Ok(pressure * 1e6 / (998.2 * 9.80665))
 }
 
 #[xl_fn(
@@ -112,15 +133,17 @@ fn scale(matrix: XlMatrix, k: f64) -> XlMatrix {
     thread_safe,
     broadcast
 )]
-fn ratio(a: f64, b: f64) -> Result<f64, XlError> {
+fn ratio(a: f64, b: f64) -> Result<f64, XlFailure> {
     safediv(a, b)
 }
 
 xllforge::addin! {
     name: "xllforge hello",
     functions: [
-        add, hello, safediv, sum, seq, default, panic_demo, msum, scale, ratio,
+        add, hello, safediv, sum, seq, default, panic_demo, msum, scale, ratio, head,
     ],
+    // Adds XF.LASTERROR and XF.ERRORS.
+    diagnostics: "XF",
 }
 
 #[cfg(test)]
@@ -147,6 +170,7 @@ mod tests {
                 <msum as XlFunction>::spec(),
                 <scale as XlFunction>::spec(),
                 <ratio as XlFunction>::spec(),
+                <head as XlFunction>::spec(),
             ],
             [
                 spec("xf_add", "XF.ADD", "BBB$")
@@ -180,6 +204,10 @@ mod tests {
                 spec("xf_ratio", "XF.RATIO", "QQQ$")
                     .args("a,b")
                     .help("Divides a by b, cell by cell when given ranges"),
+                spec("xf_head", "XF.HEAD", "QQ$")
+                    .args("pressure")
+                    .help("Height in m of the water column that causes a pressure")
+                    .arg_help("Pressure in MPa, 0 to 100"),
             ]
         );
     }

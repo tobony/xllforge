@@ -28,7 +28,8 @@ $ErrNum = -2146826252    # CVErr(2036), #NUM!
 $ErrNA = -2146826246     # CVErr(2042), #N/A
 
 # Cell is where the formula goes. Expected maps cells to values; an Int32 is an
-# error code, because worksheet numbers always arrive as Double.
+# error code, because worksheet numbers always arrive as Double. {sheet} stands for
+# the sheet as Excel names it, such as [Book1]Sheet1.
 $cases = @(
     @{ Cell = 'A1'; Formula = '=XF.ADD(2,3)'; Expected = @(, @('A1', 5.0)) }
     @{ Cell = 'A2'; Formula = '=XF.HELLO("Rust")'; Expected = @(, @('A2', 'Hello, Rust!')) }
@@ -64,6 +65,30 @@ $cases = @(
     @{ Cell = 'H8'; Formula = '=XF.RATIO(6,M1:M2)'; Expected = @(@('H8', 6.0), @('H9', 2.0)) }
     @{ Cell = 'A17'; Formula = '=XF.RATIO(6,3)'; Expected = @(, @('A17', 2.0)) }
     @{ Cell = 'A18'; Formula = '=XF.RATIO(M1:N2,M1:M2)'; Expected = @(, @('A18', $ErrValue)) }
+
+    # The error log.
+    @{ Cell = 'A24'; Formula = '=XF.HEAD(150)'; Expected = @(, @('A24', $ErrNum)) }
+    @{ Cell = 'A25'; Formula = '=XF.LASTERROR(A24)'
+        Expected = @(, @('A25', 'XF.HEAD, {sheet}!A24: pressure 150 MPa is outside 0..100')) }
+    @{ Cell = 'A26'; Formula = '=XF.LASTERROR(A3)'; Expected = @(, @('A26', 'XF.SAFEDIV, {sheet}!A3: cannot divide 1 by 0')) }
+    @{ Cell = 'A27'; Formula = '=XF.LASTERROR(A4)'; Expected = @(, @('A27', '')) }
+    @{ Cell = 'A28'; Formula = '=ISNUMBER(SEARCH("!A8: panic: deliberate panic from XF.PANIC (examples",XF.LASTERROR(A8)))'
+        Expected = @(, @('A28', $true)) }
+    @{ Cell = 'A29'; Formula = '=XF.LASTERROR(H1#)'
+        Expected = @(, @('A29', 'XF.RATIO, {sheet}!H1: row 1, column 2: cannot divide 2 by 0 (1 other cell failed)')) }
+    @{ Cell = 'A30'; Formula = '=XF.LASTERROR(I2)'
+        Expected = @(, @('A30', 'XF.RATIO, {sheet}!H1: row 1, column 2: cannot divide 2 by 0 (1 other cell failed)')) }
+    @{ Cell = 'A31'; Formula = '=XF.LASTERROR(H1)'; Expected = @(, @('A31', '')) }
+    @{ Cell = 'A32'; Formula = '=XF.HEAD(M3)'; Expected = @(, @('A32', $ErrValue)) }
+    @{ Cell = 'A33'; Formula = '=XF.LASTERROR(A32)'
+        Expected = @(, @('A33', 'XF.HEAD, {sheet}!A32: argument pressure: cannot use the text "text"')) }
+    # M4 is #N/A, which is passed on without an entry of its own.
+    @{ Cell = 'A34'; Formula = '=XF.HEAD(M4)'; Expected = @(, @('A34', $ErrNA)) }
+    @{ Cell = 'A35'; Formula = '=XF.LASTERROR(A34)'; Expected = @(, @('A35', '')) }
+    @{ Cell = 'A36'; Formula = '=LEFT(XF.LASTERROR(),3)'; Expected = @(, @('A36', 'XF.')) }
+    @{ Cell = 'S1'; Formula = '=XF.ERRORS(5)'; Expected = @() }
+    @{ Cell = 'A37'; Formula = '=ROWS(S1#)*10+COLUMNS(S1#)'; Expected = @(, @('A37', 55.0)) }
+    @{ Cell = 'A38'; Formula = '=XF.ERRORS(0)'; Expected = @(, @('A38', $ErrNum)) }
 
     # 100,000 cells. The checks compare every cell with Excel's own result.
     @{ Cell = 'EA1'; Formula = '=XF.SCALE(AA1:DV1000,2)'; Expected = @(@('EA1', 2054.0), @('HV1000', 2000252.0)) }
@@ -115,6 +140,7 @@ try {
     $summary.excelVersion = $session.Version
     $summary.excelBitness = $session.Bitness
     $sheet = $session.App.Workbooks.Add().Worksheets.Item(1)
+    $sheetName = "[$($sheet.Parent.Name)]$($sheet.Name)"
     Import-Xll $session $xll
 
     if (-not $Formula) { Set-Inputs $sheet }
@@ -127,6 +153,7 @@ try {
 
     foreach ($case in $cases) {
         foreach ($check in $case.Expected) {
+            if ($check[1] -is [string]) { $check[1] = $check[1].Replace('{sheet}', $sheetName) }
             $actualText = $case.Error
             $pass = $false
             if (-not $actualText) {
