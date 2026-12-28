@@ -1,0 +1,6 @@
+/target
+/dist
+*.xll
+*.pdb
+*.pfx
+.vs/

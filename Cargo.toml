@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/xllforge-sys",
+    "crates/xllforge",
+    "crates/xllforge-macros",
+    "examples/hello",
+    "tools/mock-host",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tobony/xllforge"
+authors = ["tobony"]
+
+[workspace.dependencies]
+xllforge-sys = { version = "0.1.0", path = "crates/xllforge-sys" }
+xllforge = { version = "0.1.0", path = "crates/xllforge" }
+xllforge-macros = { version = "0.1.0", path = "crates/xllforge-macros" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
