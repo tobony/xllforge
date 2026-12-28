@@ -20,3 +20,9 @@ xllforge-macros = { workspace = true, optional = true }
 [[example]]
 name = "fp12_probe"
 crate-type = ["cdylib"]
+
+# Benchmark; see docs/PERF.md.
+[[example]]
+name = "bench"
+crate-type = ["cdylib"]
+required-features = ["macros"]
