@@ -95,21 +95,39 @@ xllforge::addin! {
   `Int(i32)`, `Missing`, `Nil`, `Multi(XlArray)`.
 - `XlError`: `Null, Div0, Value, Ref, Name, Num, NA, GettingData`.
 - `XlArray`: rows, cols, row-major `Vec<XlValue>`.
+- `XlMatrix`: rows, cols, row-major `Vec<f64>`. Never empty and never larger than
+  a worksheet, because Excel crashes on a 0x0 `FP12`.
 - `FromXl` (borrowing from `&XLOPER12`) and `IntoXl` traits for `f64`, `bool`,
   `i32`, `String`, `Option<T>` (missing/nil -> `None`), `Vec<f64>`,
-  `Vec<Vec<f64>>`, `XlValue`, `Result<T, XlError>`.
-- Returning by pointer: the boundary allocates the result XLOPER12 (and its
+  `Vec<Vec<f64>>`, `XlMatrix`, `XlValue`, `Result<T, XlError>`.
+- Returning `Q`: the boundary allocates the result XLOPER12 (and its
   string/array payload) on the heap, sets `xlbitDLLFree`, and `xlAutoFree12`
-  reconstructs and drops it. No thread-local static return buffers.
+  reconstructs and drops it. `Q` results never use a static or per-thread buffer.
+- Returning `K%`: Excel has no way to give an `FP12` back, so this is the only
+  place with a per-thread return buffer (`src/fp12.rs`). A result is copied into
+  the buffer of the current thread and stays valid until that thread returns its
+  next `K%` result. Arguments are copied before the user's function runs, so
+  nothing reads the buffer while it is overwritten. Each thread keeps its last
+  buffer until it ends; one above 1 MiB is replaced when a result needs less
+  than a quarter of it. Evidence: `docs/ABI-NOTES.md`.
 - Arguments registered as `Q` (values, never references). `FromXl` takes an
   `XlRef<'_>` so the trait is safe to implement.
-- Type-text rule used by `#[xl_fn]`: if every parameter is `f64` and the
-  return type is `f64`, the thunk is all `B` (fast path, Excel coerces).
-  Otherwise every argument and the return are `Q` and xllforge converts:
-  text is never parsed as a number, and a failed conversion is `#VALUE!`.
-  Hand-written thunks may still mix `B` and `Q`.
-- A panic in an all-`B` function returns NaN (Excel shows `#NUM!`); a panic
-  in a `Q` function returns `#VALUE!`.
+- Type-text rule used by `#[xl_fn]`: if every parameter and the return type are
+  `f64` or `XlMatrix`, each `f64` is `B` and each `XlMatrix` is `K%` (fast path,
+  Excel coerces). Otherwise every argument and the return are `Q` and xllforge
+  converts: text is never parsed as a number, and a failed conversion is
+  `#VALUE!`. `Result<f64, _>` and `Result<XlMatrix, _>` are therefore `Q`.
+  Hand-written thunks may still mix the types.
+- A panic in a function returning `B` returns NaN and one in a function returning
+  `K%` returns null (Excel shows `#NUM!` for both); a panic in a `Q` function
+  returns `#VALUE!`.
+- `#[xl_fn(broadcast)]` applies a function of `f64` to every cell in one call.
+  Arguments and result are `Q`, not `K%`: with `K%`, one text or error cell makes
+  Excel reject the whole range, and a result can only show `#NUM!`. With `Q`, each
+  cell shows what the function filled down as `Q` would show. Shape rule: single
+  values and 1x1 ranges combine with every cell, all other arguments must have
+  equal shapes, anything else is one `#VALUE!`. The cells are written directly as
+  XLOPER12, without an `XlValue` for each.
 
 ## Phase 4 macro
 
@@ -123,7 +141,8 @@ guard, error mapping, and a hidden `XlFunction` companion that yields the
 `FunctionSpec`. There is no life-before-main registration: `addin!` lists the
 function paths (`functions: [add, hello]`). A function left out of that list
 is exported but not registered. Options: `name`, `export` (procedure name,
-default `xf_<fn>`), `category`, `help`, `thread_safe`, `args(a = "...")`.
+default `xf_<fn>`), `category`, `help`, `thread_safe`, `broadcast`,
+`args(a = "...")`.
 User crates compile under `#![forbid(unsafe_code)]`. Details: `docs/MACRO.md`.
 
 ## Build tool and version information
@@ -164,10 +183,15 @@ xll-mock-host <path-to-xll> [--call NAME ARG...]... [--close]
   `{"event":"free","count":N}`, `{"event":"close","result":1}`.
 - `--call` looks the function up by worksheet name, resolves the procedure
   with `GetProcAddress`, and dispatches by type text. Supported: up to 4
-  arguments, each `B` (f64 by value) or `Q` (XLOPER12 pointer), return `B` or `Q`.
+  arguments, each `B` (f64 by value), `Q` (XLOPER12 pointer) or `K%` (FP12
+  pointer), and the same return types. As in Excel, a function with a `K%`
+  argument is not called when a cell is text or an error, or when the argument is
+  omitted; the result is `#VALUE!`.
 - ARG syntax: a number -> Num; `"text"` or `s:text` -> Str; `true`/`false` ->
   Bool; `#N/A`, `#VALUE!`, `#NUM!`, `#DIV/0!` -> Err; `missing` -> Missing;
-  `[1,2;3,4]` -> Multi (rows separated by `;`).
+  `[1,2;3,4]` -> Multi (rows separated by `;`); `fill:1000x100:1.5` -> Multi with
+  the same scalar in every cell. The type text decides whether an array is passed
+  as XLOPER12 or FP12.
 - Exit code 0 on success, 1 on failure with a JSON `{"event":"error",...}`
   line, 2 on wrong usage.
 - Extra events: `unregister`, `unhandled` (`xlfn`), and `leaks` (`count`,

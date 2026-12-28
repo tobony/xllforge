@@ -62,6 +62,49 @@ targets. They also run on 64-bit Linux, but not on 32-bit Linux, where `f64` has
   returns Excel-allocated memory from a function. Based on SDK documentation;
   UNVERIFIED in Excel.
 
+## `FP12` arrays (type `K%`)
+
+**Status: measured in 64-bit Excel 2021 (16.0.20326) on 2026-12-29. 32-bit Excel not
+measured.** Reproduce with `tests/excel-probe/fp12.ps1`, which loads
+`crates/xllforge/examples/fp12_probe.rs`.
+
+**Results.** The SDK documentation says that Excel has no callback to free an `FP12`.
+Measured:
+
+| Question | Result |
+|---|---|
+| Is `xlAutoFree12` called? | No, for none of 129 results. |
+| When has Excel copied a result? | Before it calls the next function on the thread: `f(a)+f(b)`, two results as arguments of one call, `LET`, and three nested levels are right although each call overwrites the previous result of its thread. 20 recalculations of three 100,000-cell results on 8 threads gave no wrong cell. |
+| Does Excel read a result later? | No sign of it. Another thread overwrote a 100,000-cell result 0 to 50 ms after the function returned; no cell was wrong. |
+| Is a nested result passed on in the add-in's memory? | No, the outer function gets a copy in Excel's memory. |
+| Null pointer | `#NUM!` |
+| NaN or infinity in a cell | `#NUM!` in that cell only; `-0.0` and denormal numbers become 0. |
+| 1,048,576 x 1 | Works |
+| 1,048,577 x 1, -1 x 1 | `#VALUE!` |
+| 1 x 16,385, 0 x 3 | `#SPILL!` |
+| **0 x 0** | **Excel crashes** (integer division by zero in EXCEL.EXE). `XlMatrix` cannot be empty. |
+
+**Arguments.** Excel converts the cells before the call. If it cannot, the cell shows
+`#VALUE!` and the function is not called:
+
+| Argument | Received as |
+|---|---|
+| Number, one cell, literal | Block of that shape, 1x1 for one value |
+| Empty cell, alone or in a range | 0 |
+| `TRUE` | 1 |
+| Text that is a number (`"5"`), as cell or literal | 5 |
+| Other text anywhere in the range | Not called, `#VALUE!` |
+| Error value anywhere in the range | Not called, `#VALUE!`, whatever the error was |
+| Omitted, or a union of areas | Not called, `#VALUE!` |
+| Whole column `A:A` | 1,048,576 x 1, not cut to the used range |
+
+All pointers were at least 8-byte aligned. The runtime does not rely on it, because
+32-bit Excel was not measured.
+
+**Memory.** `tests/excel-soak/run.ps1` with 6,000 full recalculations of 55 matrix
+formulas (up to 100,000 cells each, 8 threads): private memory of Excel was 212.5 MB
+in the second quarter of the run and 183.4 MB in the last (medians).
+
 ## Behaviour to confirm in Excel (UNVERIFIED)
 
 - A function returning `B` cannot return an error value. A panic there returns NaN,
@@ -82,7 +125,7 @@ Environment: Windows 11 VM, rustc 1.101.0, Visual Studio Build Tools 2022
 | `dumpbin /exports` on the i686 hello add-in | All 13 exports undecorated (`xlAutoOpen`, `xf_add`, ...). No `.def` file or `/EXPORT` argument is needed. |
 | `cargo xtask exports --forbid-decorated`, x64 and x86 | Pass |
 | `cargo xtask mock-test --target all` | Pass on x64 and x86: register, calls, `xlAutoFree12`, close, no leaks |
-| Real Excel 64-bit, `tests/excel-e2e/run.ps1` | 13 of 13 pass, debug and signed release builds |
+| Real Excel 64-bit, `tests/excel-e2e/run.ps1` | 47 of 47 pass, debug and release builds |
 | `xlFree` after callbacks without `xlbitXLFree` | Works in real Excel (registration and unload succeed) |
 
 Not measured: 32-bit Excel. The x86 build is verified only with the mock

@@ -18,7 +18,7 @@ Early development; nothing is released yet.
 | Unit tests, layout checks for both targets | Pass in CI |
 | Undecorated export names, x64 and x86 | Measured with MSVC `link.exe`, see [ABI notes](docs/ABI-NOTES.md) |
 | Mock host tests, x64 and x86 | Pass in CI |
-| Real Excel, 64-bit (Excel 2021) | Pass, 13 of 13 |
+| Real Excel, 64-bit (Excel 2021) | Pass, 47 of 47 |
 | Real Excel, 32-bit | Not tested yet; the x86 build is covered by the mock host only |
 | `#[xl_fn]` macro | Done |
 | `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
@@ -42,6 +42,7 @@ In Excel, choose File > Options > Add-ins > Excel Add-ins > Go > Browse and pick
 =XF.ADD(2,3)        5
 =XF.HELLO("Rust")   Hello, Rust!
 =XF.SEQ(3)          1, 2, 3 in a column
+=XF.SCALE(A1:C9,2)  every cell times 2
 ```
 
 The add-in source is [examples/hello](examples/hello/src/lib.rs). Run
@@ -124,18 +125,22 @@ Supported parameter and return types:
 | `f64`, `i32`, `bool`, `String` | number, whole number, TRUE/FALSE, text |
 | `Option<T>` (parameters) | optional argument; `None` when omitted or empty |
 | `Vec<f64>`, `Vec<Vec<f64>>` | range or array of numbers; a returned `Vec<f64>` is a column |
+| `XlMatrix` | range or array of numbers as one block; the fastest choice for large ranges |
 | `XlValue` | any value, inspected by your code |
 | `Result<T, XlError>` (returns) | the value, or an error such as `#DIV/0!`, `#NUM!`, `#N/A` |
 
 Notes:
 
-- Functions whose parameters and return are all `f64` take a fast path where
-  Excel coerces the arguments. In every other function xllforge converts the
+- Functions whose parameters and return are all `f64` or `XlMatrix` take a fast
+  path where Excel coerces the arguments. In every other function xllforge converts the
   values and text is never parsed as a number, so `"3"` gives `#VALUE!`.
+- `#[xl_fn(broadcast)]` on a function of `f64` lets it accept whole ranges:
+  `=MY.RATIO(A1:A1000,B1:B1000)` is one call that spills 1000 results, with errors
+  only in the cells concerned. See [docs/PERF.md](docs/PERF.md) for the gain.
 - Add `thread_safe` only to functions that touch no shared mutable state.
   Excel then calls them from several calculation threads.
 - A panic never crosses into Excel. It surfaces as `#VALUE!` (or `#NUM!` on
-  the all-`f64` fast path).
+  the fast path).
 - Excel blocks `.xll` files that carry the internet zone mark (downloaded or
   received by mail or chat). See [docs/RELEASING.md](docs/RELEASING.md).
 - All `#[xl_fn]` options are in [docs/MACRO.md](docs/MACRO.md).
@@ -145,6 +150,7 @@ Notes:
 - [The `cargo xllforge` tool](docs/TOOL.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)
+- [Performance](docs/PERF.md)
 - [Packaging, signing and releasing](docs/RELEASING.md)
 - [ABI notes](docs/ABI-NOTES.md)
 - [Roadmap](docs/ROADMAP.md)

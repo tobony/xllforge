@@ -22,7 +22,9 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    name the `.xll`, check exports, package, sign) and embed product name,
    version and company in the file so Windows and signing services can read
    them.
-2. **Dense numeric arrays (`FP12`, type `K%`).** A numeric range currently
+2. **Done (2026-12-29): dense numeric arrays (`FP12`, type `K%`).** See
+   [MACRO.md](MACRO.md#xlmatrix) and [PERF.md](PERF.md); verified in 64-bit Excel,
+   x86 with the mock host only. Original plan: A numeric range currently
    arrives as one `XLOPER12` per cell. `FP12` passes a block of `f64` in one
    allocation. Add `XlMatrix` for parameters and returns, plus an opt-in way
    to apply a scalar function to a whole range in one call.
