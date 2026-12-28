@@ -433,6 +433,7 @@ pub unsafe fn callback(
         return XLRET_SUCCESS;
     }
     if ![
+        XL_ABORT,
         XL_GET_NAME,
         XL_COERCE,
         XL_SHEET_ID,
@@ -461,6 +462,8 @@ pub unsafe fn callback(
         }
     }
     let result = match (xlfn, values.as_slice()) {
+        // Nobody presses Esc here.
+        (XL_ABORT, []) => Value::Bool(false),
         (XL_GET_NAME, []) => Value::Str(host.module_path.clone()),
         // The real Excel crashes when these get a missing value.
         (XL_COERCE | XL_SHEET_ID, [Value::Missing, ..]) => {

@@ -27,6 +27,7 @@ pub const XLRET_INV_XLOPER: i32 = 8;
 pub const XLRET_FAILED: i32 = 32;
 
 pub const XL_FREE: i32 = 0x4000;
+pub const XL_ABORT: i32 = 0x4006;
 pub const XL_COERCE: i32 = 0x4002;
 pub const XL_SHEET_ID: i32 = 0x4004;
 pub const XL_SHEET_NM: i32 = 0x4005;

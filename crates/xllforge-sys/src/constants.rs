@@ -62,6 +62,7 @@ pub const xlFree: i32 = xlSpecial;
 pub const xlCoerce: i32 = 2 | xlSpecial;
 pub const xlSheetId: i32 = 4 | xlSpecial;
 pub const xlSheetNm: i32 = 5 | xlSpecial;
+pub const xlAbort: i32 = 6 | xlSpecial;
 pub const xlGetName: i32 = 9 | xlSpecial;
 pub const xlAsyncReturn: i32 = 16 | xlSpecial;
 pub const xlEventRegister: i32 = 17 | xlSpecial;

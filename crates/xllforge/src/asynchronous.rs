@@ -134,12 +134,22 @@ impl Handle {
     }
 }
 
-/// Gives a result to Excel and returns the `xlret*` status. Replaced in tests.
-type Deliver = fn(&mut XLOPER12, &mut OwnedOper) -> i32;
-
-fn deliver_to_excel(handle: &mut XLOPER12, value: &mut OwnedOper) -> i32 {
-    host::async_return(&Excel, handle, value)
+/// What the pool needs from Excel. Replaced in tests.
+#[derive(Clone, Copy)]
+struct Calls {
+    /// Gives a result to Excel and returns the `xlret*` status.
+    deliver: fn(&mut XLOPER12, &mut OwnedOper) -> i32,
+    /// Whether the user has pressed Esc.
+    aborted: fn() -> bool,
 }
+
+const EXCEL: Calls = Calls {
+    deliver: |handle, value| host::async_return(&Excel, handle, value),
+    aborted: || host::aborted(&Excel),
+};
+
+/// How often a call that waits for space in the queue asks whether it should give up.
+const ABORT_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The duty to answer one call. If it is dropped before, the cell shows `#VALUE!`.
 struct Answer {
@@ -160,7 +170,7 @@ impl Answer {
         if !self.pool.start_delivery() {
             return;
         }
-        let status = (self.pool.deliver)(&mut handle.0, &mut value);
+        let status = (self.pool.calls.deliver)(&mut handle.0, &mut value);
         self.pool.end_delivery();
         // Excel may refuse results of a canceled calculation.
         if status != sys::xlretSuccess && status != sys::xlretInvAsynchronousContext {
@@ -183,7 +193,7 @@ struct Job {
 
 /// The threads of the add-in and the calls that wait for them.
 struct Pool {
-    deliver: Deliver,
+    calls: Calls,
     workers: usize,
     capacity: usize,
     state: Mutex<State>,
@@ -213,9 +223,9 @@ struct State {
 }
 
 impl Pool {
-    fn new(deliver: Deliver, workers: usize, capacity: usize, open: bool) -> Arc<Self> {
+    fn new(calls: Calls, workers: usize, capacity: usize, open: bool) -> Arc<Self> {
         Arc::new(Self {
-            deliver,
+            calls,
             workers,
             capacity,
             state: Mutex::new(State {
@@ -246,7 +256,8 @@ impl Pool {
         self.changed.notify_all();
     }
 
-    /// Queues a call. If the queue is full, waits until there is space.
+    /// Queues a call. If the queue is full, waits until there is space or the user presses
+    /// Esc. Excel cannot raise its event meanwhile, because it waits for this call.
     fn submit(
         self: &Arc<Self>,
         answer: Answer,
@@ -254,7 +265,17 @@ impl Pool {
     ) {
         let mut state = lock(&self.state);
         while state.open && state.queue.len() >= self.capacity {
-            state = wait(&self.changed, state);
+            let result = self.changed.wait_timeout(state, ABORT_INTERVAL);
+            let (guard, time) = result.unwrap_or_else(PoisonError::into_inner);
+            state = guard;
+            if time.timed_out() {
+                // Not while holding the lock: other threads deliver meanwhile.
+                drop(state);
+                if (self.calls.aborted)() {
+                    return answer.give(XlValue::Err(XlError::NA));
+                }
+                state = lock(&self.state);
+            }
         }
         if !state.open {
             drop(state);
@@ -416,7 +437,7 @@ fn pool() -> Arc<Pool> {
     let new = || {
         let (workers, queue) = (&WORKERS, &QUEUE);
         Pool::new(
-            deliver_to_excel,
+            EXCEL,
             workers.load(Ordering::Relaxed),
             queue.load(Ordering::Relaxed),
             open,

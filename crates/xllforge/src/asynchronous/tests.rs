@@ -42,8 +42,13 @@ fn handle() -> (usize, XLOPER12) {
     (id, XLOPER12 { val, xltype })
 }
 
+const RECORDING: Calls = Calls {
+    deliver: record,
+    aborted: || false,
+};
+
 fn new_pool(workers: usize, capacity: usize) -> Arc<Pool> {
-    Pool::new(record, workers, capacity, true)
+    Pool::new(RECORDING, workers, capacity, true)
 }
 
 fn submit(pool: &Arc<Pool>, work: impl FnOnce(CancelToken) -> XlValue + Send + 'static) -> usize {
@@ -125,6 +130,21 @@ fn a_full_queue_makes_the_caller_wait() {
     release.send(()).unwrap();
     returned.recv_timeout(LONG).unwrap();
     assert_eq!(wait_for_answer(third.join().unwrap()), XlValue::Num(3.0));
+    assert!(pool.close(LONG));
+}
+
+#[test]
+fn esc_ends_the_wait_for_a_full_queue() {
+    let calls = Calls {
+        aborted: || true,
+        ..RECORDING
+    };
+    let pool = Pool::new(calls, 1, 1, true);
+    let running = endless(&pool);
+    let waiting = submit(&pool, |_| panic!("must not run"));
+    let refused = submit(&pool, |_| panic!("must not run"));
+    assert_eq!(answers(refused), [NA]);
+    assert!(answers(running).is_empty() && answers(waiting).is_empty());
     assert!(pool.close(LONG));
 }
 

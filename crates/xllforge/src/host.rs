@@ -58,6 +58,12 @@ pub(crate) fn async_return(host: &dyn Host, handle: &mut XLOPER12, value: &mut O
     )
 }
 
+/// Whether the user has pressed Esc. Functions that make Excel wait should ask regularly.
+#[cfg(feature = "async")]
+pub(crate) fn aborted(host: &dyn Host) -> bool {
+    call(host, sys::xlAbort, &mut []) == Ok(XlValue::Bool(true))
+}
+
 /// Calls Excel with arguments of our own and copies the result.
 pub(crate) fn call(host: &dyn Host, xlfn: i32, args: &mut [OwnedOper]) -> Result<XlValue, i32> {
     let mut pointers: Vec<LPXLOPER12> = args.iter_mut().map(OwnedOper::as_ptr).collect();
