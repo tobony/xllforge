@@ -18,9 +18,10 @@ Early development; nothing is released yet.
 | Unit tests, layout checks for both targets | Pass in CI |
 | Undecorated export names, x64 and x86 | Measured with MSVC `link.exe`, see [ABI notes](docs/ABI-NOTES.md) |
 | Mock host tests, x64 and x86 | Pass in CI |
-| Real Excel, 64-bit (Excel 2021) | Pass, 47 of 47 |
+| Real Excel, 64-bit (Excel 2021) | Pass, 62 of 62 |
 | Real Excel, 32-bit | Not tested yet; the x86 build is covered by the mock host only |
 | `#[xl_fn]` macro | Done |
+| Error messages, `LASTERROR` and `ERRORS` | Tested in 64-bit Excel; x86 with the mock host |
 | `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
 | Packaging and signing | Work with a self-signed test certificate; no trusted certificate yet |
 | GitHub release workflow | Written, not yet run |
@@ -43,6 +44,7 @@ In Excel, choose File > Options > Add-ins > Excel Add-ins > Go > Browse and pick
 =XF.HELLO("Rust")   Hello, Rust!
 =XF.SEQ(3)          1, 2, 3 in a column
 =XF.SCALE(A1:C9,2)  every cell times 2
+=XF.HEAD(150)       #NUM!, and =XF.LASTERROR() says why
 ```
 
 The add-in source is [examples/hello](examples/hello/src/lib.rs). Run
@@ -128,6 +130,7 @@ Supported parameter and return types:
 | `XlMatrix` | range or array of numbers as one block; the fastest choice for large ranges |
 | `XlValue` | any value, inspected by your code |
 | `Result<T, XlError>` (returns) | the value, or an error such as `#DIV/0!`, `#NUM!`, `#N/A` |
+| `Result<T, XlFailure>` (returns) | the same, with a message that says why |
 
 Notes:
 
@@ -137,10 +140,13 @@ Notes:
 - `#[xl_fn(broadcast)]` on a function of `f64` lets it accept whole ranges:
   `=MY.RATIO(A1:A1000,B1:B1000)` is one call that spills 1000 results, with errors
   only in the cells concerned. See [docs/PERF.md](docs/PERF.md) for the gain.
+- A cell shows only `#NUM!`. To say why, return `XlFailure::new(XlError::Num, "...")` and add
+  `diagnostics: "MY"` to `addin!`. Users then get `=MY.LASTERROR(B3)` and `=MY.ERRORS()`.
+  See [docs/ERRORS.md](docs/ERRORS.md).
 - Add `thread_safe` only to functions that touch no shared mutable state.
   Excel then calls them from several calculation threads.
 - A panic never crosses into Excel. It surfaces as `#VALUE!` (or `#NUM!` on
-  the fast path).
+  the fast path), and the message is in the error log.
 - Excel blocks `.xll` files that carry the internet zone mark (downloaded or
   received by mail or chat). See [docs/RELEASING.md](docs/RELEASING.md).
 - All `#[xl_fn]` options are in [docs/MACRO.md](docs/MACRO.md).
@@ -148,6 +154,7 @@ Notes:
 ## Documentation
 
 - [The `cargo xllforge` tool](docs/TOOL.md)
+- [Error details](docs/ERRORS.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)
 - [Performance](docs/PERF.md)

@@ -49,6 +49,9 @@ Details beyond that contract:
   add-in never passed to `xlFree`; `registered` is functions still registered.
 - `unregister` reports each `xlfUnregister`. `unhandled` reports a callback the host
   does not implement; the add-in gets `xlretInvXlfn`.
+- `xlfCaller`, `xlSheetNm`, `xlSheetId` and `xlCoerce` on references work for the one sheet that
+  the calls fill. Passing a missing value to `xlCoerce` is an `error`; real Excel crashes.
+- `mock-test` replaces times and source locations before it compares.
 - `error` makes the exit code 1; the remaining calls still run. Wrong usage exits
   with 2 before anything is loaded.
 - Arguments left out arrive as missing. In arrays, an empty cell is an empty value.
@@ -76,15 +79,17 @@ of output is a JSON summary, and the exit code is 0 only if everything passed.
 
 It uses `Range.Formula2`, so it needs an Excel version with dynamic arrays.
 
-Three more scripts drive real Excel. They are not part of the regression run:
+More scripts drive real Excel. They are not part of the regression run:
 
 | Script | Purpose |
 |---|---|
 | `tests\excel-soak\run.ps1 -XllPath <xll>` | Recalculates matrix formulas 600 times (`-Recalculations`) and fails if Excel's memory keeps growing |
+| `tests\excel-errors\run.ps1 -XllPath <xll>` | Error log: order after edits, 20,000 failing cells on all threads, memory, renamed workbook, debug output. Close DebugView first |
 | `tests\excel-perf\run.ps1` | Benchmark, see [PERF.md](PERF.md) |
 | `tests\excel-probe\fp12.ps1` | Measures how Excel treats `FP12` values, for [ABI-NOTES.md](ABI-NOTES.md). `-InvalidHeaders` crashes the Excel it started |
+| `tests\excel-probe\caller.ps1` | Measures `xlfCaller` and reference arguments, for [ABI-NOTES.md](ABI-NOTES.md) |
 
-The last two need an example DLL built first; the head of each script has the command.
+The benchmark and the probes need an example DLL built first; the head of each script has the command.
 All scripts share `tests\excel-common.ps1`, which starts and closes Excel.
 
 ## Everything on a Windows VM

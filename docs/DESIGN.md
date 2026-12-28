@@ -99,7 +99,8 @@ xllforge::addin! {
   a worksheet, because Excel crashes on a 0x0 `FP12`.
 - `FromXl` (borrowing from `&XLOPER12`) and `IntoXl` traits for `f64`, `bool`,
   `i32`, `String`, `Option<T>` (missing/nil -> `None`), `Vec<f64>`,
-  `Vec<Vec<f64>>`, `XlMatrix`, `XlValue`, `Result<T, XlError>`.
+  `Vec<Vec<f64>>`, `XlMatrix`, `XlValue`, `Result<T, XlError>`. As a result,
+  `Result<T, E>` works for every `E: Into<XlFailure>`.
 - Returning `Q`: the boundary allocates the result XLOPER12 (and its
   string/array payload) on the heap, sets `xlbitDLLFree`, and `xlAutoFree12`
   reconstructs and drops it. `Q` results never use a static or per-thread buffer.
@@ -141,9 +142,41 @@ guard, error mapping, and a hidden `XlFunction` companion that yields the
 `FunctionSpec`. There is no life-before-main registration: `addin!` lists the
 function paths (`functions: [add, hello]`). A function left out of that list
 is exported but not registered. Options: `name`, `export` (procedure name,
-default `xf_<fn>`), `category`, `help`, `thread_safe`, `broadcast`,
-`args(a = "...")`.
+default `xf_<fn>`), `category`, `help`, `thread_safe`, `volatile`,
+`broadcast`, `args(a = "...")`.
 User crates compile under `#![forbid(unsafe_code)]`. Details: `docs/MACRO.md`.
+
+## Error log
+
+User guide: `docs/ERRORS.md`. Code: `failure.rs`, `errors.rs`, `diagnostics.rs`, `host.rs`.
+
+- `XlFailure` is an `XlError` plus a message. `boundary::Function` knows the worksheet name
+  and records failures; the free functions in `boundary` (`value`, `number`, ...) keep their
+  signatures and do not record.
+- The log is one `Mutex<VecDeque>` per add-in, bounded by `error_log` (default 1000, at most
+  100,000) and 500 characters per message. The time is taken under the lock, so the order
+  of the entries is the order of their times. Recording runs under the panic guard, and only when
+  a call fails.
+- The panic message comes from the payload. The location comes from a panic hook that
+  `xlAutoOpen` installs once and that calls the previous hook. The hook belongs to the
+  add-in's own copy of the standard library.
+- An error value found in an argument is passed on and not recorded, so that the log
+  keeps causes.
+- The caller is `xlfCaller`, then `xlSheetNm` for the name and `xlSheetId` for the identity,
+  all allowed in thread-safe functions. Entries are matched by sheet id, because the name
+  changes when a workbook is saved. If a call fails, the entry has no cell.
+- `LASTERROR` is registered as `QU!`. `U` passes the reference. It calls `xlCoerce` on it: for a
+  cell that is not calculated yet this fails with `xlretUncalced`, and Excel calculates the
+  cell and calls again. So the result is current for a referenced cell. A cell without an
+  error gives an empty text, because an old message would mislead.
+- Both functions are volatile, since nothing else tells Excel that the log has
+  changed. They run on the main thread and never record their own errors.
+- `ERRORS` returns a fixed number of rows. A spilled range that grows later could become
+  `#SPILL!` just when it is needed.
+- `OutputDebugStringW` costs 6 microseconds, and 50 when eight threads call it, even if nobody
+  listens. So the runtime first checks for a debugger or the `DBWIN_BUFFER` of a viewer
+  (0.3 microseconds).
+- Recording is always on, `diagnostics` is opt-in. Neither adds a dependency.
 
 ## Build tool and version information
 
@@ -183,14 +216,15 @@ xll-mock-host <path-to-xll> [--call NAME ARG...]... [--close]
   `{"event":"free","count":N}`, `{"event":"close","result":1}`.
 - `--call` looks the function up by worksheet name, resolves the procedure
   with `GetProcAddress`, and dispatches by type text. Supported: up to 4
-  arguments, each `B` (f64 by value), `Q` (XLOPER12 pointer) or `K%` (FP12
-  pointer), and the same return types. As in Excel, a function with a `K%`
+  arguments, each `B` (f64 by value), `Q` (XLOPER12 pointer), `U` (the same, but
+  references stay references) or `K%` (FP12 pointer), and the return types `B`, `Q` and `K%`. As in Excel, a function with a `K%`
   argument is not called when a cell is text or an error, or when the argument is
   omitted; the result is `#VALUE!`.
 - ARG syntax: a number -> Num; `"text"` or `s:text` -> Str; `true`/`false` ->
   Bool; `#N/A`, `#VALUE!`, `#NUM!`, `#DIV/0!` -> Err; `missing` -> Missing;
   `[1,2;3,4]` -> Multi (rows separated by `;`); `fill:1000x100:1.5` -> Multi with
-  the same scalar in every cell. The type text decides whether an array is passed
+  the same scalar in every cell; `ref:A3` or `ref:A1:A9` -> a reference. The n-th
+  `--call` runs in cell `An` of `[Mock]Sheet1` and leaves its result there. The type text decides whether an array is passed
   as XLOPER12 or FP12.
 - Exit code 0 on success, 1 on failure with a JSON `{"event":"error",...}`
   line, 2 on wrong usage.

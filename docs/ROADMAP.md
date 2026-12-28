@@ -28,7 +28,8 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    arrives as one `XLOPER12` per cell. `FP12` passes a block of `f64` in one
    allocation. Add `XlMatrix` for parameters and returns, plus an opt-in way
    to apply a scalar function to a whole range in one call.
-3. **Error details.** A failing function can only return `#VALUE!` or
+3. **Done (2026-12-29): error details.** See [ERRORS.md](ERRORS.md); verified in 64-bit
+   Excel, x86 with the mock host only. Original plan: A failing function can only return `#VALUE!` or
    `#NUM!`. Let functions attach a message, keep the last messages per add-in,
    and expose them through a generated worksheet function and
    `OutputDebugString`.

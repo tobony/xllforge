@@ -105,6 +105,35 @@ All pointers were at least 8-byte aligned. The runtime does not rely on it, beca
 formulas (up to 100,000 cells each, 8 threads): private memory of Excel was 212.5 MB
 in the second quarter of the run and 183.4 MB in the last (medians).
 
+## Callers, references and debug output
+
+**Status: measured in 64-bit Excel 2021 (16.0.20326) on 2026-12-29. 32-bit Excel not
+measured.** Reproduce with `tests/excel-probe/caller.ps1`, which loads
+`crates/xllforge/examples/caller_probe.rs`.
+
+| Call | Result |
+|---|---|
+| `xlfCaller` in `Q`, `Q$`, `Q#` and `QK%$` functions | Works, also on 8 threads at a time |
+| ... in a cell, a defined name or a spilling formula | `xltypeSRef` of the one cell, without a sheet id |
+| ... in an array formula | `xltypeSRef` of the whole range |
+| ... from `Worksheet.Evaluate` | `xltypeSRef` of A1 |
+| ... from `Application.Run` | `#REF!` |
+| `xlSheetNm` on that reference | `[Book1]Sheet1`: the sheet being calculated, not the active one |
+| `xlSheetId` on a reference | `xlretInvXloper`; it takes the name of a sheet |
+| Argument of type `U`, same sheet | `xltypeSRef` |
+| Argument of type `U`, other sheet or several areas | `xltypeRef` with a sheet id |
+| `xlCoerce` on a `U` argument, `$` or not | Works. A cell that is not calculated yet gives an error status, and Excel calls the function again afterwards, also for volatile functions |
+| `xlSheetId` and `xlCoerce` with an omitted argument (`xltypeMissing`) | **Excel crashed.** Which of the two was not determined; do not pass either |
+
+`xlfCaller` takes 0.6 to 1.8 microseconds with `xlFree`, together with `xlSheetNm` 1.1 to 2.4.
+`OutputDebugStringW` without a listener takes 6 to 8, and 40 to 52 when 8 threads call it.
+
+**Excel identifies a registered function by its address.** If two names are registered for one
+address, the type text registered last applies to both. Observed: a function of type `Q` gave
+`#VALUE!` after the same code was registered as `QK%$`. This can also happen without
+intention, because the linker merges functions with equal machine code. The thunks of `#[xl_fn]`
+contain the worksheet name, which keeps them distinct.
+
 ## Behaviour to confirm in Excel (UNVERIFIED)
 
 - A function returning `B` cannot return an error value. A panic there returns NaN,
@@ -125,7 +154,7 @@ Environment: Windows 11 VM, rustc 1.101.0, Visual Studio Build Tools 2022
 | `dumpbin /exports` on the i686 hello add-in | All 13 exports undecorated (`xlAutoOpen`, `xf_add`, ...). No `.def` file or `/EXPORT` argument is needed. |
 | `cargo xtask exports --forbid-decorated`, x64 and x86 | Pass |
 | `cargo xtask mock-test --target all` | Pass on x64 and x86: register, calls, `xlAutoFree12`, close, no leaks |
-| Real Excel 64-bit, `tests/excel-e2e/run.ps1` | 47 of 47 pass, debug and release builds |
+| Real Excel 64-bit, `tests/excel-e2e/run.ps1` | 62 of 62 pass |
 | `xlFree` after callbacks without `xlbitXLFree` | Works in real Excel (registration and unload succeed) |
 
 Not measured: 32-bit Excel. The x86 build is verified only with the mock
