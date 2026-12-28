@@ -33,6 +33,9 @@ try {
     # The sheet with the formulas is not the active one, to tell them apart.
     $other.Activate()
 
+    Write-Host '--- functions without arguments'
+    foreach ($f in 'P.ZERO', 'P.ZERO.NOARGS', 'P.ZERO.NUMBER') { Show 'no argument' 'B3' "=$f()" }
+
     Write-Host '--- caller'
     foreach ($f in 'P.WHO', 'P.WHO.SAFE', 'P.WHO.MACRO') { Show 'one cell' 'B3' "=$f()" }
     Show 'K% argument' 'B3' '=P.WHO.BLOCK(1)'

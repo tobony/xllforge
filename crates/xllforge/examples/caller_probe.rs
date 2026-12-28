@@ -14,6 +14,8 @@ use xllforge_sys as sys;
 /// Calls of P.REF that found an uncalculated cell.
 static UNCALCED: AtomicUsize = AtomicUsize::new(0);
 
+static ZERO: AtomicUsize = AtomicUsize::new(0);
+
 /// The caller frees a successful result with [`free`].
 fn excel(xlfn: i32, args: &mut [LPXLOPER12]) -> (i32, XLOPER12) {
     let mut result = XLOPER12::NIL;
@@ -83,6 +85,11 @@ unsafe fn reference(arg: LPXLOPER12) -> LPXLOPER12 {
     boundary::value(|| {
         // SAFETY: per the contract.
         let text = unsafe { describe(&arg.read_unaligned()) };
+        // SAFETY: as above.
+        let kind = unsafe { arg.read_unaligned() }.base_type();
+        if kind & (sys::xltypeRef | sys::xltypeSRef) == 0 {
+            return Ok(text);
+        }
         let id = show(sys::xlSheetId, &mut [arg]);
         let (status, mut cells) = excel(sys::xlCoerce, &mut [arg]);
         let cells = if status == sys::xlretSuccess {
@@ -125,6 +132,9 @@ export_fn! {
             spec("p_ref", "P.REF.VOLATILE", "QU!"),
             spec("p_ref", "P.REF.VOLATILE.SAFE", "QU$!"),
             spec("p_cost", "P.COST", "Q$"),
+            spec("p_zero", "P.ZERO", "Q"),
+            spec("p_zero", "P.ZERO.NOARGS", "Q").args(" "),
+            spec("p_zero_number", "P.ZERO.NUMBER", "B"),
             spec("p_slow", "P.SLOW", "QQ$"),
         ])
     }
@@ -139,6 +149,16 @@ export_fn! {
     }
 
     fn p_who() -> LPXLOPER12 { who() }
+
+    fn p_zero() -> LPXLOPER12 {
+        ZERO.fetch_add(1, Ordering::SeqCst);
+        boundary::value(|| Ok(42.0))
+    }
+
+    fn p_zero_number() -> f64 {
+        // Also reports the calls of p_zero.
+        1000.0 + ZERO.load(Ordering::SeqCst) as f64
+    }
 
     /// # Safety
     /// Called by Excel.
