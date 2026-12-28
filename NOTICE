@@ -12,6 +12,10 @@ The registration sequence and the recursive xlAutoFree12 in crates/xllforge
 were written with reference to xll-rs (MIT OR Apache-2.0),
 Copyright (c) 2026 Jesse Anderson. No source files were copied.
 
+The idea of keeping an FP12 result alive until the thread's next result, in
+crates/xllforge/src/fp12.rs, is also used by xlfn (see above). The
+implementation is independent.
+
 Type layouts and constants describe the interface of the Microsoft Excel C API.
 Microsoft's XLCALL.H is not included. Microsoft and Excel are trademarks of the
 Microsoft group of companies; this project is not affiliated with Microsoft.

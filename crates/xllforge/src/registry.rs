@@ -18,13 +18,16 @@ pub enum AbiType {
     Number,
     /// Pointer to an `XLOPER12`, type code `Q`.
     Oper,
+    /// Pointer to an `FP12`, a block of doubles, type code `K%`.
+    Matrix,
 }
 
 impl AbiType {
-    pub const fn code(self) -> char {
+    pub const fn code(self) -> &'static str {
         match self {
-            Self::Number => 'B',
-            Self::Oper => 'Q',
+            Self::Number => "B",
+            Self::Oper => "Q",
+            Self::Matrix => "K%",
         }
     }
 }
@@ -387,6 +390,8 @@ mod tests {
             "QQ"
         );
         assert_eq!(type_text(<Vec<Vec<f64>> as IntoXl>::ABI, &[]), "Q");
+        let matrix = <crate::XlMatrix as FromXl>::ABI;
+        assert_eq!(type_text(matrix, &[matrix, number]), "K%K%B");
 
         let spec = FunctionSpec::new("p", "P")
             .signature(ret, &[number])

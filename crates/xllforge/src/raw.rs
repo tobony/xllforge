@@ -1,7 +1,7 @@
 //! Boundary module: reading, allocating and freeing `XLOPER12` values.
 //!
-//! Ownership rule: a payload is allocated only by [`encode`] and released only
-//! by [`free_payload`]. Strings are `Box<[u16]>`, cells are `Box<[XLOPER12]>` and a
+//! Ownership rule: a payload is allocated only by [`encode`] and
+//! [`numbers_into_dll_owned`], and released only by [`free_payload`]. Strings are `Box<[u16]>`, cells are `Box<[XLOPER12]>` and a
 //! returned root is `Box<XLOPER12>`, all from the Rust global allocator.
 
 use std::marker::PhantomData;
@@ -9,6 +9,7 @@ use std::ptr;
 
 use xllforge_sys::{self as sys, XLOPER12Array, XLOPER12Val, LPXLOPER12, XLOPER12};
 
+use crate::matrix::{cell_count, reserve};
 use crate::{XlArray, XlError, XlValue};
 
 /// Longest string Excel accepts, in UTF-16 code units.
@@ -160,12 +161,16 @@ impl<'a> XlCells<'a> {
         self.len() == 0
     }
 
+    /// The cell at a row-major position. Panics outside the array.
+    pub(crate) fn at(self, index: usize) -> XlRef<'a> {
+        assert!(index < self.len());
+        // SAFETY: XlCells is only built by XlRef::view from a valid array
+        // of rows * cols cells, which live for 'a.
+        unsafe { XlRef::from_ptr(self.first.add(index)) }
+    }
+
     pub fn iter(self) -> impl Iterator<Item = XlRef<'a>> {
-        (0..self.len()).map(move |i| {
-            // SAFETY: XlCells is only built by XlRef::view from a valid array
-            // of rows * cols cells, which live for 'a.
-            unsafe { XlRef::from_ptr(self.first.add(i)) }
-        })
+        (0..self.len()).map(move |i| self.at(i))
     }
 }
 
@@ -233,8 +238,8 @@ fn encode(value: &XlValue) -> XLOPER12 {
 ///
 /// # Safety
 ///
-/// `oper` must come from [`encode`] with its payload unmodified, and must not be
-/// used or freed again.
+/// `oper` must come from [`encode`] or [`numbers_into_dll_owned`] with its payload
+/// unmodified, and must not be used or freed again.
 unsafe fn free_payload(oper: &XLOPER12) {
     match oper.base_type() {
         sys::xltypeStr => {
@@ -268,11 +273,37 @@ pub(crate) fn into_dll_owned(value: XlValue) -> LPXLOPER12 {
     Box::into_raw(Box::new(oper))
 }
 
-/// Frees a value created by [`into_dll_owned`]; null is ignored.
+/// Like [`into_dll_owned`] for `rows` x `cols` numbers or errors, which are
+/// written directly in Excel's format. `cell` gets the row-major position.
+/// A NaN or infinity becomes `#NUM!`.
+pub(crate) fn numbers_into_dll_owned(
+    rows: usize,
+    cols: usize,
+    mut cell: impl FnMut(usize) -> Result<f64, XlError>,
+) -> Result<LPXLOPER12, XlError> {
+    let len = cell_count(rows, cols)?;
+    let mut cells = reserve(len)?;
+    cells.extend((0..len).map(|i| match cell(i) {
+        Ok(num) if num.is_finite() => scalar(sys::xltypeNum, XLOPER12Val { num }),
+        Ok(_) => scalar(sys::xltypeErr, XLOPER12Val { err: sys::xlerrNum }),
+        Err(e) => scalar(sys::xltypeErr, XLOPER12Val { err: e.code() }),
+    }));
+    let array = XLOPER12Array {
+        lparray: Box::into_raw(cells.into_boxed_slice()).cast::<XLOPER12>(),
+        // Worksheet dimensions fit.
+        rows: rows as i32,
+        columns: cols as i32,
+    };
+    let root = scalar(sys::xltypeMulti | sys::xlbitDLLFree, XLOPER12Val { array });
+    Ok(Box::into_raw(Box::new(root)))
+}
+
+/// Frees a value created by [`into_dll_owned`] or [`numbers_into_dll_owned`];
+/// null is ignored.
 ///
 /// # Safety
 ///
-/// `oper` must be null or come from [`into_dll_owned`], and not be freed twice.
+/// `oper` must be null or come from one of these two, and not be freed twice.
 pub(crate) unsafe fn free_dll_owned(oper: LPXLOPER12) {
     if !oper.is_null() {
         // SAFETY: per the contract this is a live Box<XLOPER12> we encoded.

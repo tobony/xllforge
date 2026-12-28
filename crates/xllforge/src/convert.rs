@@ -2,7 +2,7 @@
 
 use crate::raw::{XlCells, XlRef, XlView};
 use crate::registry::AbiType;
-use crate::{XlArray, XlError, XlValue};
+use crate::{XlArray, XlError, XlMatrix, XlValue};
 
 /// A type that can be read from a worksheet argument.
 ///
@@ -25,7 +25,7 @@ pub trait IntoXl {
     fn into_xl(self) -> XlValue;
 }
 
-fn number(view: XlView<'_>) -> Result<f64, XlError> {
+pub(crate) fn number(view: XlView<'_>) -> Result<f64, XlError> {
     match view {
         XlView::Num(n) => Ok(n),
         XlView::Int(i) => Ok(f64::from(i)),
@@ -115,6 +115,17 @@ impl FromXl for Vec<Vec<f64>> {
     }
 }
 
+/// Reads cells like `f64`. A function that takes only numbers and matrices
+/// receives a block from Excel instead, which converts the cells itself.
+impl FromXl for XlMatrix {
+    const ABI: AbiType = AbiType::Matrix;
+
+    fn from_xl(x: XlRef<'_>) -> Result<Self, XlError> {
+        let (values, cols) = numbers(x)?;
+        Self::new(values.len() / cols.max(1), cols, values)
+    }
+}
+
 impl FromXl for XlValue {
     fn from_xl(x: XlRef<'_>) -> Result<Self, XlError> {
         Ok(x.to_value())
@@ -199,6 +210,16 @@ impl IntoXl for Vec<Vec<f64>> {
     }
 }
 
+impl IntoXl for XlMatrix {
+    const ABI: AbiType = AbiType::Matrix;
+
+    fn into_xl(self) -> XlValue {
+        let (rows, cols) = (self.rows(), self.cols());
+        let cells = self.into_values().into_iter().map(XlValue::Num).collect();
+        XlArray::new(rows, cols, cells).into_xl()
+    }
+}
+
 impl IntoXl for XlValue {
     fn into_xl(self) -> XlValue {
         self
@@ -247,6 +268,9 @@ mod tests {
         assert_eq!(read(vec![1.0, 2.0].into_xl()), Ok(vec![1.0, 2.0]));
         assert_eq!(read(grid()), Ok(vec![vec![1.0, 2.0], vec![3.0, 4.0]]));
         assert_eq!(read(grid()), Ok(grid()));
+        let matrix = XlMatrix::new(2, 2, vec![1.0, 2.0, 3.0, 4.0]).unwrap();
+        assert_eq!(read(grid()), Ok(matrix.clone()));
+        assert_eq!(matrix.into_xl(), grid());
         let failed: Result<f64, _> = Err(XlError::Num);
         assert_eq!(read(failed.into_xl()), Ok(failed));
     }
@@ -264,6 +288,23 @@ mod tests {
         assert_eq!(read::<f64>(grid()), Err(XlError::Value));
         assert_eq!(read::<i32>(XlValue::Num(3e9)), Err(XlError::Num));
         assert_eq!(read::<i32>(XlValue::Num(f64::NAN)), Err(XlError::Num));
+    }
+
+    #[test]
+    fn matrix_cells_are_read_like_numbers() {
+        let one = |value| XlMatrix::filled(1, 1, value);
+        assert_eq!(read(XlValue::Num(5.0)), one(5.0));
+        assert_eq!(read(XlValue::Nil), one(0.0));
+        assert_eq!(read::<XlMatrix>("5".into_xl()), Err(XlError::Value));
+        assert_eq!(read::<XlMatrix>(XlValue::Missing), Err(XlError::Value));
+        let mixed = |cell| XlArray::row(vec![XlValue::Bool(true), cell]).into_xl();
+        assert_eq!(
+            read(mixed(XlValue::Nil)),
+            XlMatrix::new(1, 2, vec![1.0, 0.0])
+        );
+        let error = mixed(XlValue::Err(XlError::NA));
+        assert_eq!(read::<XlMatrix>(error), Err(XlError::NA));
+        assert_eq!(read::<XlMatrix>(mixed("x".into_xl())), Err(XlError::Value));
     }
 
     #[test]
