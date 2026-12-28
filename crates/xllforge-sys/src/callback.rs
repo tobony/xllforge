@@ -16,7 +16,6 @@ mod win {
     extern "system" {
         fn GetModuleHandleW(name: *const u16) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
-        pub fn OutputDebugStringW(text: *const u16);
     }
 
     /// Looks the callback up once. The host executable cannot change, so a
@@ -63,21 +62,6 @@ pub unsafe fn excel12v(xlfn: i32, result: *mut XLOPER12, args: &mut [*mut XLOPER
     }
     let _ = (xlfn, result, args);
     xlretFailed
-}
-
-/// Writes a diagnostic line to the debugger, or to stderr outside Windows.
-pub fn debug_output(message: &str) {
-    #[cfg(windows)]
-    {
-        let text: Vec<u16> = message
-            .encode_utf16()
-            .chain([u16::from(b'\n'), 0])
-            .collect();
-        // SAFETY: the text is NUL-terminated and outlives the call.
-        unsafe { win::OutputDebugStringW(text.as_ptr()) };
-    }
-    #[cfg(not(windows))]
-    eprintln!("{message}");
 }
 
 #[cfg(all(test, not(windows)))]

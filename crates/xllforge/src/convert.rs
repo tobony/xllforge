@@ -2,7 +2,7 @@
 
 use crate::raw::{XlCells, XlRef, XlView};
 use crate::registry::AbiType;
-use crate::{XlArray, XlError, XlMatrix, XlValue};
+use crate::{XlArray, XlError, XlFailure, XlMatrix, XlValue};
 
 /// A type that can be read from a worksheet argument.
 ///
@@ -23,6 +23,18 @@ pub trait IntoXl {
     const ABI: AbiType = AbiType::Oper;
 
     fn into_xl(self) -> XlValue;
+
+    /// Like [`into_xl`](Self::into_xl), but keeps the message of a failure. An error
+    /// value counts as a failure without a message.
+    fn into_result(self) -> Result<XlValue, XlFailure>
+    where
+        Self: Sized,
+    {
+        match self.into_xl() {
+            XlValue::Err(error) => Err(error.into()),
+            value => Ok(value),
+        }
+    }
 }
 
 pub(crate) fn number(view: XlView<'_>) -> Result<f64, XlError> {
@@ -187,6 +199,10 @@ impl<T: IntoXl> IntoXl for Option<T> {
     fn into_xl(self) -> XlValue {
         self.map_or(XlValue::Nil, T::into_xl)
     }
+
+    fn into_result(self) -> Result<XlValue, XlFailure> {
+        self.map_or(Ok(XlValue::Nil), T::into_result)
+    }
 }
 
 /// A single column.
@@ -238,9 +254,14 @@ impl IntoXl for XlError {
     }
 }
 
-impl<T: IntoXl> IntoXl for Result<T, XlError> {
+/// Works with [`XlError`], [`XlFailure`] and every type that converts into the latter.
+impl<T: IntoXl, E: Into<XlFailure>> IntoXl for Result<T, E> {
     fn into_xl(self) -> XlValue {
-        self.map_or_else(XlValue::Err, T::into_xl)
+        self.map_or_else(|e| XlValue::Err(e.into().error()), T::into_xl)
+    }
+
+    fn into_result(self) -> Result<XlValue, XlFailure> {
+        self.map_err(Into::into)?.into_result()
     }
 }
 

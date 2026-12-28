@@ -2,10 +2,11 @@
 
 use std::borrow::Cow;
 
-use xllforge_sys::{self as sys, LPXLOPER12, XLOPER12};
+use xllforge_sys as sys;
 
 use crate::export::exported_name;
-use crate::raw::{OwnedOper, XlRef};
+use crate::host::{call, Host};
+use crate::raw::OwnedOper;
 use crate::XlValue;
 
 /// Excel rejects registration strings longer than this.
@@ -160,39 +161,6 @@ pub trait XlFunction {
     fn spec() -> FunctionSpec;
 }
 
-/// Access to Excel's C API; replaced by a fake in tests.
-pub(crate) trait Host {
-    /// See [`sys::excel12v`]. The pointers must be valid for the call.
-    fn call(&self, xlfn: i32, result: &mut XLOPER12, args: &mut [LPXLOPER12]) -> i32;
-}
-
-/// The Excel process this add-in is loaded into.
-pub(crate) struct Excel;
-
-impl Host for Excel {
-    fn call(&self, xlfn: i32, result: &mut XLOPER12, args: &mut [LPXLOPER12]) -> i32 {
-        // SAFETY: `call` below, the only caller, passes live values, and runs
-        // only inside xlAutoOpen and xlAutoClose, where Excel accepts calls.
-        unsafe { sys::excel12v(xlfn, result, args) }
-    }
-}
-
-/// Calls Excel, copies the result and lets Excel free the original.
-fn call(host: &dyn Host, xlfn: i32, args: &mut [OwnedOper]) -> Result<XlValue, i32> {
-    let mut pointers: Vec<LPXLOPER12> = args.iter_mut().map(OwnedOper::as_ptr).collect();
-    let mut result = XLOPER12::NIL;
-    let status = host.call(xlfn, &mut result, &mut pointers);
-    if status != sys::xlretSuccess {
-        return Err(status);
-    }
-    // SAFETY: Excel reported success, so the result is valid until xlFree.
-    let value = unsafe { XlRef::from_ptr(&result) }.to_value();
-    // Excel does not mark results it owns. xlFree ignores those without a payload.
-    let mut ignored = XLOPER12::NIL;
-    host.call(sys::xlFree, &mut ignored, &mut [&mut result]);
-    Ok(value)
-}
-
 struct Registered {
     id: f64,
     name: Text,
@@ -271,8 +239,10 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raw::XlRef;
     use crate::XlError;
     use std::cell::{Cell, RefCell};
+    use xllforge_sys::{LPXLOPER12, XLOPER12};
 
     /// Records calls; hands out strings that must come back through xlFree.
     #[derive(Default)]
@@ -286,7 +256,7 @@ mod tests {
 
     impl Host for FakeHost {
         fn call(&self, xlfn: i32, result: &mut XLOPER12, args: &mut [LPXLOPER12]) -> i32 {
-            // SAFETY: `super::call` passes live values.
+            // SAFETY: `call` passes live values.
             let values: Vec<XlValue> = args
                 .iter()
                 .map(|&p| unsafe { XlRef::from_ptr(p) }.to_value())

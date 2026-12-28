@@ -7,7 +7,7 @@
 use std::marker::PhantomData;
 use std::ptr;
 
-use xllforge_sys::{self as sys, XLOPER12Array, XLOPER12Val, LPXLOPER12, XLOPER12};
+use xllforge_sys::{self as sys, XLOPER12Array, XLOPER12Val, LPXLOPER12, XLOPER12, XLREF12};
 
 use crate::matrix::{cell_count, reserve};
 use crate::{XlArray, XlError, XlValue};
@@ -113,6 +113,45 @@ impl<'a> XlRef<'a> {
             }
             _ => XlView::Err(XlError::Value),
         }
+    }
+
+    /// The bare value. Its payload is only valid for `'a`.
+    pub(crate) fn oper(self) -> XLOPER12 {
+        self.oper
+    }
+
+    /// The areas of a reference; `None` for any other value.
+    pub(crate) fn areas(self) -> Option<Vec<XLREF12>> {
+        let val = self.oper.val;
+        match self.oper.base_type() {
+            // SAFETY: the type says that this arm is initialised.
+            sys::xltypeSRef => Some(vec![unsafe { val.sref.r#ref }]),
+            sys::xltypeRef => {
+                // SAFETY: as above.
+                let table = unsafe { val.mref.lpmref };
+                if table.is_null() {
+                    return Some(Vec::new());
+                }
+                // SAFETY: the table holds `count` areas after its header, and
+                // `from_ptr` requires it to be readable.
+                unsafe {
+                    let count = ptr::addr_of!((*table).count).read_unaligned();
+                    let first = ptr::addr_of!((*table).reftbl).cast::<XLREF12>();
+                    let area = |i| first.add(i).read_unaligned();
+                    Some((0..usize::from(count)).map(area).collect())
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The sheet of a reference that names one.
+    pub(crate) fn sheet_id(self) -> Option<sys::IDSHEET> {
+        if self.oper.base_type() != sys::xltypeRef {
+            return None;
+        }
+        // SAFETY: the type says that this arm is initialised.
+        Some(unsafe { self.oper.val.mref.idSheet })
     }
 
     /// Like [`view`](Self::view), but a 1x1 array reads as its only cell.

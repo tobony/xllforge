@@ -120,9 +120,15 @@ const CASES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "error_type",
-        "#[xl_fn]\nfn f() -> Result<f64, String> { Ok(0.0) }",
+        "#[xl_fn]\nfn f() -> Result<f64, u8> { Ok(0.0) }",
         "4:11",
-        "IntoXl",
+        "`XlFailure: From<u8>`",
+    ),
+    (
+        "diagnostics_prefix",
+        "#[xl_fn]\nfn f() -> f64 { 0.0 }\nxllforge::addin! { name: \"x\", functions: [f], diagnostics: \"1 A\" }",
+        "5:1",
+        "the diagnostics prefix must start with a letter",
     ),
     (
         "not_annotated",

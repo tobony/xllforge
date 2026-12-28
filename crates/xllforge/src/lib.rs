@@ -10,8 +10,13 @@
 pub mod addin;
 pub mod boundary;
 mod convert;
+#[doc(hidden)]
+pub mod diagnostics;
+pub mod errors;
 mod export;
+mod failure;
 mod fp12;
+mod host;
 mod matrix;
 mod raw;
 mod registry;
@@ -19,6 +24,7 @@ mod value;
 
 pub use convert::{FromXl, IntoXl};
 pub use export::exported_name;
+pub use failure::{OrXl, XlFailure};
 pub use matrix::XlMatrix;
 pub use raw::{XlCells, XlRef, XlView, MAX_STR_UNITS};
 pub use registry::{type_text, AbiType, FunctionSpec, Registry, XlFunction};

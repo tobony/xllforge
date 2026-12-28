@@ -4,6 +4,9 @@ use std::fmt;
 
 use xllforge_sys as sys;
 
+use crate::boundary::not_finite;
+use crate::XlFailure;
+
 /// Rows in an Excel worksheet.
 pub const MAX_ROWS: usize = 1_048_576;
 /// Columns in an Excel worksheet.
@@ -147,6 +150,21 @@ impl XlArray {
 }
 
 impl XlValue {
+    /// Why [`into_returnable`](Self::into_returnable) replaces the value as a whole.
+    pub(crate) fn unreturnable(&self) -> Option<XlFailure> {
+        match self {
+            Self::Num(n) if !n.is_finite() => Some(not_finite(*n)),
+            Self::Multi(XlArray { rows, cols, .. })
+                if !(1..=MAX_ROWS).contains(rows) || !(1..=MAX_COLS).contains(cols) =>
+            {
+                let message =
+                    format!("the result has {rows}x{cols} cells, which a worksheet cannot hold");
+                Some(XlFailure::new(XlError::Value, message))
+            }
+            _ => None,
+        }
+    }
+
     /// Replaces what Excel cannot represent as a function result: non-finite
     /// numbers become `#NUM!`; empty, oversized and nested arrays `#VALUE!`.
     pub(crate) fn into_returnable(self) -> Self {

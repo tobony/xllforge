@@ -56,7 +56,7 @@ pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
         }
         None => Abi::of(&params, &ret),
     };
-    let type_text = type_text(&abi, params.len(), options.thread_safe);
+    let type_text = type_text(&abi, params.len(), &options);
     check_type_text(&type_text, &params)?;
 
     let arg_help = arg_help(&options, &params)?;
@@ -64,7 +64,7 @@ pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
     let category = options.category.iter();
     let help = options.help.iter();
     let procedure_text = procedure.to_string();
-    let thunk = thunk(name, &procedure, &params, &ret, &abi);
+    let thunk = thunk(name, &worksheet_name, &procedure, &params, &ret, &abi);
     let vis = &function.vis;
     let cfg: Vec<_> = function
         .attrs
@@ -150,97 +150,92 @@ impl Abi {
 }
 
 /// The exported function. Its signature must agree with [`type_text`].
-fn thunk(name: &Ident, procedure: &Ident, params: &[Param], ret: &Type, abi: &Abi) -> TokenStream {
+///
+/// It always contains the worksheet name. That also keeps the linker from merging
+/// functions with equal code: Excel would see one address, and use the type text that
+/// was registered last for all of them.
+fn thunk(
+    name: &Ident,
+    worksheet_name: &str,
+    procedure: &Ident,
+    params: &[Param],
+    ret: &Type,
+    abi: &Abi,
+) -> TokenStream {
     // Own names, so that a parameter cannot shadow the function.
     let args: Vec<_> = (0..params.len())
         .map(|i| format_ident!("__xl_arg{i}"))
         .collect();
-    let types = params.iter().map(|p| &p.ty);
+    let arg_names: Vec<_> = params.iter().map(|p| p.name.unraw().to_string()).collect();
     let unsafety = quote! {
         /// # Safety
         /// Called by Excel with valid arguments.
         unsafe
     };
-    if let Abi::Fast { params, ret } = abi {
-        return fast_thunk(name, procedure, &args, params, *ret, &unsafety);
-    }
-    if let Abi::Broadcast = abi {
-        let call = quote!(#name(#(#args),*));
-        let call = match Fast::of(ret) {
-            Some(_) => quote!(::core::result::Result::Ok(#call)),
-            None => call,
-        };
-        return quote! {
-            #unsafety fn #procedure(#(#args: ::xllforge::LPXLOPER12),*) -> ::xllforge::LPXLOPER12 {
-                // SAFETY: Excel keeps its arguments valid during the call.
-                unsafe { ::xllforge::boundary::broadcast([#(#args),*], |[#(#args),*]| #call) }
-            }
-        };
-    }
-    // Only a function that receives pointers is unsafe to call.
-    let unsafety = (!params.is_empty()).then_some(unsafety);
-    quote! {
-        #unsafety fn #procedure(#(#args: ::xllforge::LPXLOPER12),*) -> ::xllforge::LPXLOPER12 {
-            ::xllforge::boundary::value::<#ret>(|| {
-                #(
-                    // SAFETY: Excel keeps its arguments valid during the call.
-                    let #args = unsafe { ::xllforge::boundary::arg::<#types>(#args) }?;
-                )*
-                ::core::result::Result::Ok(#name(#(#args),*))
-            })
-        }
-    }
-}
-
-/// The exported function for [`Abi::Fast`].
-fn fast_thunk(
-    name: &Ident,
-    procedure: &Ident,
-    args: &[Ident],
-    params: &[Fast],
-    ret: Fast,
-    unsafety: &TokenStream,
-) -> TokenStream {
-    let types = params.iter().map(|p| match p {
-        Fast::Number => quote!(f64),
-        Fast::Matrix => quote!(*const ::xllforge::FP12),
-    });
-    let matrices: Vec<_> = args
-        .iter()
-        .zip(params)
-        .filter(|(_, p)| **p == Fast::Matrix)
-        .map(|(arg, _)| arg)
-        .collect();
-    // Only a function that receives pointers is unsafe to call.
-    let unsafety = (!matrices.is_empty()).then_some(unsafety);
-    let body = quote! {
-        #(
-            // SAFETY: Excel keeps its arguments valid during the call.
-            let #matrices = unsafe { ::xllforge::boundary::matrix_arg(#matrices) }?;
-        )*
-        ::core::result::Result::Ok(#name(#(#args),*))
+    let function = quote! {
+        const __XL_FUNCTION: ::xllforge::boundary::Function =
+            ::xllforge::boundary::Function::new(#worksheet_name);
     };
-    let (result, body) = match ret {
-        Fast::Number if matrices.is_empty() => (
-            quote!(f64),
-            quote!(::xllforge::boundary::number(|| #name(#(#args),*))),
-        ),
-        Fast::Number => (
-            quote!(f64),
+    match abi {
+        Abi::Fast { params, ret } => {
+            let types = params.iter().map(|p| match p {
+                Fast::Number => quote!(f64),
+                Fast::Matrix => quote!(*const ::xllforge::FP12),
+            });
+            let matrices = || (0..params.len()).filter(|i| params[*i] == Fast::Matrix);
+            let matrix = matrices().map(|i| &args[i]);
+            let matrix_names = matrices().map(|i| &arg_names[i]);
+            // Only a function that receives pointers is unsafe to call.
+            let unsafety = matrices().next().map(|_| &unsafety);
+            let (result, method) = match ret {
+                Fast::Number => (quote!(f64), quote!(number)),
+                Fast::Matrix => (quote!(*mut ::xllforge::FP12), quote!(matrix)),
+            };
             quote! {
-                ::xllforge::boundary::number(|| {
-                    let result: ::core::result::Result<f64, ::xllforge::XlError> = (|| { #body })();
-                    result.unwrap_or(f64::NAN)
-                })
-            },
-        ),
-        Fast::Matrix => (
-            quote!(*mut ::xllforge::FP12),
-            quote!(::xllforge::boundary::matrix(|| { #body })),
-        ),
-    };
-    quote! {
-        #unsafety fn #procedure(#(#args: #types),*) -> #result { #body }
+                #unsafety fn #procedure(#(#args: #types),*) -> #result {
+                    #function
+                    __XL_FUNCTION.#method(|| {
+                        #(
+                            // SAFETY: Excel keeps its arguments valid during the call.
+                            let #matrix = unsafe { __XL_FUNCTION.matrix_arg(#matrix, #matrix_names) }?;
+                        )*
+                        ::core::result::Result::Ok(#name(#(#args),*))
+                    })
+                }
+            }
+        }
+        Abi::Broadcast => {
+            let call = quote!(#name(#(#args),*));
+            let call = match Fast::of(ret) {
+                Some(_) => quote!(::core::result::Result::<_, ::xllforge::XlError>::Ok(#call)),
+                None => call,
+            };
+            quote! {
+                #unsafety fn #procedure(#(#args: ::xllforge::LPXLOPER12),*) -> ::xllforge::LPXLOPER12 {
+                    #function
+                    // SAFETY: Excel keeps its arguments valid during the call.
+                    unsafe {
+                        __XL_FUNCTION.broadcast([#(#args),*], [#(#arg_names),*], |[#(#args),*]| #call)
+                    }
+                }
+            }
+        }
+        Abi::Oper => {
+            let types = params.iter().map(|p| &p.ty);
+            let unsafety = (!params.is_empty()).then_some(unsafety);
+            quote! {
+                #unsafety fn #procedure(#(#args: ::xllforge::LPXLOPER12),*) -> ::xllforge::LPXLOPER12 {
+                    #function
+                    __XL_FUNCTION.value::<#ret>(|| {
+                        #(
+                            // SAFETY: Excel keeps its arguments valid during the call.
+                            let #args = unsafe { __XL_FUNCTION.arg::<#types>(#args, #arg_names) }?;
+                        )*
+                        ::core::result::Result::Ok(#name(#(#args),*))
+                    })
+                }
+            }
+        }
     }
 }
 
@@ -266,7 +261,7 @@ fn check_broadcast(params: &[Param], ret: &Type, span: Span) -> Result<()> {
     ))
 }
 
-fn type_text(abi: &Abi, params: usize, thread_safe: bool) -> String {
+fn type_text(abi: &Abi, params: usize, options: &Options) -> String {
     let mut text = match abi {
         Abi::Fast { params, ret } => std::iter::once(ret)
             .chain(params)
@@ -274,8 +269,11 @@ fn type_text(abi: &Abi, params: usize, thread_safe: bool) -> String {
             .collect(),
         Abi::Oper | Abi::Broadcast => "Q".repeat(params + 1),
     };
-    if thread_safe {
+    if options.thread_safe {
         text.push('$');
+    }
+    if options.volatile {
+        text.push('!');
     }
     text
 }
@@ -286,7 +284,7 @@ fn check_type_text(text: &str, params: &[Param]) -> Result<()> {
         return Ok(());
     }
     // Drop codes from the end; only `K%` has two characters.
-    let codes = text.trim_end_matches('$');
+    let codes = text.trim_end_matches(['$', '!']);
     let mut excess = text.len() - MAX_TEXT;
     let mut fitting = params.len();
     for code in codes.split_inclusive(|c| c != 'K').rev() {
@@ -465,7 +463,7 @@ mod tests {
 
     fn text_of(item: TokenStream) -> String {
         let (params, ret) = parse(item);
-        type_text(&Abi::of(&params, &ret), params.len(), false)
+        type_text(&Abi::of(&params, &ret), params.len(), &Options::default())
     }
 
     fn error(options: TokenStream, item: TokenStream) -> String {
@@ -545,7 +543,13 @@ mod tests {
             )),
             "Q"
         );
-        assert_eq!(type_text(&Abi::Oper, 0, true), "Q$");
+        let options = |tokens| Options::parse(tokens).unwrap();
+        assert_eq!(
+            type_text(&Abi::Oper, 0, &options(quote!(thread_safe))),
+            "Q$"
+        );
+        let both = options(quote!(volatile, thread_safe));
+        assert_eq!(type_text(&Abi::Oper, 1, &both), "QQ$!");
     }
 
     #[test]
