@@ -177,6 +177,9 @@ function Test-Excel([string]$Case, [switch]$WithFile, [switch]$IntelliSenseLast)
 
 if ($Screenshots) { [void](New-Item -ItemType Directory -Path $Screenshots -Force) }
 $before = Get-ExcelRegistry
+# The IntelliSense add-in always writes this log too.
+$ownLog = Join-Path $env:TEMP 'ExcelDna.IntelliSense.log'
+$hadLog = Test-Path -LiteralPath $ownLog
 [void](New-Item -ItemType Directory -Path $work)
 try {
     [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
@@ -248,9 +251,10 @@ catch {
 finally {
     Restore-ExcelRegistry $before
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not $hadLog) { Remove-Item -LiteralPath $ownLog -Force -ErrorAction SilentlyContinue }
 }
 Check 'registry as before' (((Format-ExcelRegistry (Get-ExcelRegistry)) -join "`n") -ceq ((Format-ExcelRegistry $before) -join "`n"))
-Check 'no files and no Excel left' (-not (Test-Path -LiteralPath $work) -and -not (Get-Process -Name EXCEL -ErrorAction SilentlyContinue))
+Check 'no files and no Excel left' (-not (Test-Path -LiteralPath $work) -and (Test-Path -LiteralPath $ownLog) -eq $hadLog -and -not (Get-Process -Name EXCEL -ErrorAction SilentlyContinue))
 
 Write-Host "$script:passed passed, $($script:failures.Count) failed"
 if ($script:failures.Count -gt 0) { Write-Host "Failed: $($script:failures -join '; ')"; Write-Host 'RESULT: FAIL'; exit 1 }

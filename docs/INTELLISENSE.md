@@ -100,8 +100,9 @@ taken from its source at commit
 
 - Check that the `.intellisense.xml` is next to the `.xll` that Excel loaded, with the same
   name, and that both add-ins are ticked in the Add-ins dialog.
-- The IntelliSense add-in writes a log if these environment variables are set before Excel
-  starts
+- The IntelliSense add-in writes a log to `%TEMP%\ExcelDna.IntelliSense.log` (seen with
+  version 1.9.0). It does not list the functions. For a detailed log, set these environment
+  variables before Excel starts
   ([source](https://github.com/Excel-DNA/IntelliSense/blob/2f547ff9e391985c9294e1be1a267c5b7f4b8c44/Source/ExcelDna.IntelliSense/LoggingSettings.cs)):
 
   ```text
