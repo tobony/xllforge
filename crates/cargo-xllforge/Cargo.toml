@@ -1,0 +1,14 @@
+[package]
+name = "cargo-xllforge"
+description = "Cargo subcommand that creates, builds, checks, packages and signs Excel XLL add-ins"
+version.workspace = true
+edition.workspace = true
+# Newer than the libraries need: the tool is not a dependency of add-ins.
+rust-version = "1.88"
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+# No dependencies on purpose, so that `cargo install` is quick. src/json.rs reads
+# the output of `cargo metadata`.
+[dependencies]

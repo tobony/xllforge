@@ -3,6 +3,10 @@
 version = 3
 
 [[package]]
+name = "cargo-xllforge"
+version = "0.1.0"
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -50,10 +54,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "xllforge-build"
+version = "0.1.0"
+
+[[package]]
 name = "xllforge-hello"
 version = "0.1.0"
 dependencies = [
  "xllforge",
+ "xllforge-build",
 ]
 
 [[package]]
@@ -72,3 +81,6 @@ version = "0.1.0"
 [[package]]
 name = "xtask"
 version = "0.1.0"
+dependencies = [
+ "cargo-xllforge",
+]

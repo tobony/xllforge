@@ -154,7 +154,8 @@ mod tests {
             ("a.xll".to_string(), vec![0u8; 3000]),
             ("LICENSE-MIT".to_string(), b"text".to_vec()),
         ];
-        let path = std::env::temp_dir().join(format!("xtask-zip-{}.zip", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("cargo-xllforge-zip-{}.zip", std::process::id()));
         std::fs::write(&path, zip(&entries).unwrap()).unwrap();
         let result = std::process::Command::new("unzip")
             .arg("-t")
