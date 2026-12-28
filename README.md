@@ -143,6 +143,7 @@ Notes:
 - [Testing](docs/TESTING.md)
 - [Packaging, signing and releasing](docs/RELEASING.md)
 - [ABI notes](docs/ABI-NOTES.md)
+- [Roadmap](docs/ROADMAP.md)
 
 ## License
 

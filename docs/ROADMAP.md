@@ -1,0 +1,44 @@
+# Roadmap
+
+## Deferred
+
+- **Real 32-bit Excel check.** Decided on 2026-12-29 to postpone. Until then
+  the x86 build is covered in CI by the export check and the mock host, which
+  exercise the stdcall thunks and memory ownership but are not Excel. Do this
+  check before shipping an add-in to 32-bit Excel users. It needs a machine
+  with 32-bit Office; `tests/excel-e2e/run.ps1` works unchanged.
+- **Trusted code signing.** Needs a certificate. Packaging and signing are
+  proven with a self-signed test certificate only.
+
+## Proposed next features
+
+These are proposals, not commitments. Order is by expected value for add-in
+authors.
+
+1. **`cargo xllforge` build tool and version resource.** Today the `xtask`
+   commands only work inside this repository, so other projects rename the DLL
+   by hand. Ship them as an installable cargo subcommand (build both targets,
+   name the `.xll`, check exports, package, sign) and embed product name,
+   version and company in the file so Windows and signing services can read
+   them.
+2. **Dense numeric arrays (`FP12`, type `K%`).** A numeric range currently
+   arrives as one `XLOPER12` per cell. `FP12` passes a block of `f64` in one
+   allocation. Add `XlMatrix` for parameters and returns, plus an opt-in way
+   to apply a scalar function to a whole range in one call.
+3. **Error details.** A failing function can only return `#VALUE!` or
+   `#NUM!`. Let functions attach a message, keep the last messages per add-in,
+   and expose them through a generated worksheet function and
+   `OutputDebugString`.
+4. **Install helper.** Loading an XLL means browsing for it in the Add-ins
+   dialog, and downloaded files are blocked. Add a small installer command
+   that copies the file, clears the internet-zone mark on request, and
+   registers it to load at Excel start, with a matching uninstall.
+5. **Argument help while typing.** Registration already carries function and
+   argument descriptions for the Function Wizard. Also generate the metadata
+   file that the free Excel-DNA IntelliSense add-in reads, so tooltips appear
+   in the cell. Confirm the file format before implementing.
+
+## Out of scope
+
+Async functions, RTD, ribbon and task panes, object handles. See
+[DESIGN.md](DESIGN.md).
