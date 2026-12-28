@@ -5,12 +5,15 @@
     Starts its own Excel process, registers the XLL, evaluates formulas and
     compares the results. Prints a table and, as the last line, a JSON summary.
     Exit code 0 only if every check passed.
+    With -Formula, tests another add-in: one formula that returns a number.
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-e2e\run.ps1 -XllPath dist\win-x64\xllforge-hello.xll
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$XllPath,
+    [string]$Formula,
+    [double]$Expected,
     [switch]$Visible
 )
 
@@ -37,6 +40,8 @@ $cases = @(
     @{ Cell = 'A9'; Formula = '=XF.ADD(A1,A8*0+1)'; Expected = @(, @('A9', $ErrValue)) }
     @{ Cell = 'A10'; Formula = '=XF.ADD(20,22)'; Expected = @(, @('A10', 42.0)) }
 )
+
+if ($Formula) { $cases = @(@{ Cell = 'A1'; Formula = $Formula; Expected = @(, @('A1', $Expected)) }) }
 
 function Get-PeBitness([string]$Path) {
     $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
@@ -126,23 +131,23 @@ try {
     $excel.CalculateFullRebuild()
 
     foreach ($case in $cases) {
-        foreach ($expected in $case.Expected) {
+        foreach ($check in $case.Expected) {
             $actualText = $case.Error
             $pass = $false
             if (-not $actualText) {
                 try {
-                    $cell = $sheet.Range($expected[0])
+                    $cell = $sheet.Range($check[0])
                     $actual = $cell.Value2
-                    $pass = Test-Equal $expected[1] $actual
+                    $pass = Test-Equal $check[1] $actual
                     $actualText = "$(Format-Value $actual) [$($cell.Text)]"
                 }
                 catch { $actualText = "cannot read cell: $($_.Exception.Message)" }
             }
             [void]$results.Add([pscustomobject]@{
                 Result   = $(if ($pass) { 'PASS' } else { 'FAIL' })
-                Cell     = $expected[0]
+                Cell     = $check[0]
                 Formula  = $case.Formula
-                Expected = Format-Value $expected[1]
+                Expected = Format-Value $check[1]
                 Actual   = $actualText
             })
         }

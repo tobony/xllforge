@@ -70,6 +70,16 @@ try {
             cargo xtask exports "dist/win-$arch/xllforge-hello.xll" --require $entryPoints --forbid-decorated
         }
     }
+    Invoke-Step 'version info' {
+        foreach ($arch in 'x64', 'x86') {
+            $info = (Get-Item "dist\win-$arch\xllforge-hello.xll" -ErrorAction Stop).VersionInfo
+            Write-Host "${arch}: $($info.ProductName) $($info.FileVersion), $($info.CompanyName), $($info.OriginalFilename)"
+            if ($info.ProductName -ne 'xllforge hello' -or -not $info.FileVersion -or
+                $info.OriginalFilename -ne 'xllforge-hello.xll') {
+                throw "wrong version information in the $arch XLL"
+            }
+        }
+    }
     Invoke-Step 'mock-test' { cargo xtask mock-test --target all }
     if ($Excel) {
         Invoke-Step 'excel-e2e' {
