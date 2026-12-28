@@ -88,7 +88,7 @@ if ($bitness -ne $excelBitness) {
         "Use $Product-$Version-$($arch[$excelBitness]).zip instead. (Excel: $ExcelPath)")
 }
 if ((Test-InternetMark $source) -and -not $Unblock -and -not $KeepMark) {
-    throw ("Windows has marked this add-in as downloaded from the internet, and Excel blocks such add-ins.`r`n" +
+    throw ("Windows has marked this add-in as downloaded from the internet, and Excel does not load such add-ins.`r`n" +
         "Nothing was changed. An add-in is a program with all your rights, so check first that you trust its origin.`r`n" +
         "Then either`r`n" +
         "  - run in this folder:  .\install.cmd -Unblock`r`n" +
@@ -120,6 +120,10 @@ Write-Host "Installed $Product $Version for $excelBitness-bit Excel."
 if ($previous) { Write-Host "It replaces the installed version $previous." }
 Write-Host "Location: $InstalledXll"
 Write-Host 'Excel loads it the next time it starts. To remove it, run uninstall.cmd in that folder.'
+if (Test-InternetMark $InstalledXll) {
+    Write-Host ('WARNING: The file is marked as downloaded from the internet. Unless its publisher or folder ' +
+        'is trusted, Excel skips it without a message.') -ForegroundColor Yellow
+}
 foreach ($entry in Get-OpenEntry $options) {
     $path = Get-EntryPath $entry.Value
     if ($path -ne $InstalledXll -and (Split-Path -Leaf $path) -eq "$Product.xll") {

@@ -8,7 +8,8 @@
 .PARAMETER WorkDir
     A directory that does not exist yet. It is removed at the end unless -Keep is given.
 .PARAMETER Excel
-    Also loads the 64-bit add-in in Excel, which must be 64-bit.
+    Also loads the 64-bit add-in in Excel, which must be 64-bit and closed, then
+    installs and uninstalls it for the current user.
 .PARAMETER Thumbprint
     Also signs with this certificate, without verifying its chain.
 .EXAMPLE
@@ -92,6 +93,12 @@ try {
         Invoke-Native 'Excel' {
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$repo\tests\excel-e2e\run.ps1" -XllPath $xlls[0] -Formula '=DEMO.ADD(2,3)' -Expected 5
         }
+        # Loading at startup is tested by tests\install-e2e\run.ps1.
+        $installed = "$env:APPDATA\demo\demo.xll"
+        Invoke-Native 'install' { cargo xllforge install }
+        if (-not (Test-Path -LiteralPath $installed)) { throw "$installed is missing" }
+        Invoke-Native 'uninstall' { cargo xllforge uninstall }
+        if (Test-Path -LiteralPath $installed) { throw "$installed was left" }
     }
     $ok = $true
 }

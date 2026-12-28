@@ -160,8 +160,11 @@ pub fn main(mut args: Vec<String>) -> Result {
             let root = scaffold::new(&dir, &name, checkout.as_deref().map(Path::new))?;
             println!("Created {}. Next:", root.display());
             println!("  cd {name}\n  cargo xllforge build --release");
-            println!("Then load dist/win-x64/{name}.xll in 64-bit Excel (win-x86 in 32-bit Excel)");
-            println!("and try ={}(2,3)", scaffold::sample_function(&name));
+            println!("  cargo xllforge install");
+            println!(
+                "Then start Excel and try ={}(2,3)",
+                scaffold::sample_function(&name)
+            );
             Ok(())
         }
         "help" | "--help" | "-h" => {

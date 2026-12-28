@@ -173,8 +173,9 @@ try {
     $run = Invoke-Installer "$x64\install.ps1" '-KeepMark'
     Check '-KeepMark keeps the mark' ($run.Code -eq 0 -and [bool](Get-Item -LiteralPath $installed -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue))
     $excel = Measure-Excel '=XF.ADD(2,3)'
-    Write-Host "      Excel showed: $($excel.Dialogs -join ' || ')"
-    Check 'Excel blocks the marked file' ($excel.Value -eq $NameError -and $excel.Dialogs.Count -gt 0) "$($excel.Value)"
+    # At startup Excel says nothing; see tests\excel-probe\blocked.ps1.
+    Check 'Excel does not load the marked file' ($excel.Value -eq $NameError) "$($excel.Value)"
+    Check '-KeepMark warns about that' ($run.Text -match 'without a message')
     $run = Invoke-Installer "$x64\install.cmd" '-Unblock'
     $marks = @($installed, $source | ForEach-Object { [bool](Get-Item -LiteralPath $_ -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue) })
     Check '-Unblock clears the installed copy only' ($run.Code -eq 0 -and -not $marks[0] -and $marks[1])
