@@ -44,6 +44,97 @@ In Excel, choose File > Options > Add-ins > Excel Add-ins > Go > Browse and pick
 The add-in source is [examples/hello](examples/hello/src/lib.rs). Run
 `cargo xtask help` for all commands.
 
+## Use it in your own add-in
+
+This is the whole workflow for a new add-in in its own repository. It was run
+as written on Windows 11 with Excel 2021 64-bit.
+
+1. Create a library crate with `cargo new --lib myaddin` and set `Cargo.toml`:
+
+   ```toml
+   [package]
+   name = "myaddin"
+   version = "0.1.0"
+   edition = "2021"
+
+   [lib]
+   crate-type = ["cdylib"]
+
+   [dependencies]
+   xllforge = { git = "https://github.com/tobony/xllforge" }
+   ```
+
+   xllforge is pre-1.0. Add `rev = "<commit>"` to the dependency to pin a
+   known-good commit.
+
+2. Write plain Rust functions in `src/lib.rs`, mark each with `#[xl_fn]`, and
+   list them in `addin!`. A function missing from that list is not registered.
+
+   ```rust
+   #![forbid(unsafe_code)]
+   use xllforge::{xl_fn, XlError};
+
+   #[xl_fn(name = "MY.AREA", category = "My functions", help = "Circle area", thread_safe)]
+   fn area(radius: f64) -> f64 {
+       std::f64::consts::PI * radius * radius
+   }
+
+   #[xl_fn(name = "MY.RATIO", category = "My functions", help = "a / b")]
+   fn ratio(a: f64, b: f64) -> Result<f64, XlError> {
+       if b == 0.0 { Err(XlError::Div0) } else { Ok(a / b) }
+   }
+
+   xllforge::addin! {
+       name: "My add-in",
+       functions: [area, ratio],
+   }
+   ```
+
+3. Build for the bitness of your Excel and rename the DLL to `.xll`:
+
+   ```powershell
+   # 64-bit Excel
+   cargo build --release --target x86_64-pc-windows-msvc
+   copy target\x86_64-pc-windows-msvc\release\myaddin.dll myaddin64.xll
+
+   # 32-bit Excel
+   rustup target add i686-pc-windows-msvc
+   cargo build --release --target i686-pc-windows-msvc
+   copy target\i686-pc-windows-msvc\release\myaddin.dll myaddin32.xll
+   ```
+
+4. Load the `.xll` in Excel (File > Options > Add-ins > Excel Add-ins > Go >
+   Browse) and use the functions:
+
+   ```text
+   =MY.AREA(2)       12.56637
+   =MY.RATIO(6,3)    2
+   =MY.RATIO(1,0)    #DIV/0!
+   ```
+
+Supported parameter and return types:
+
+| Rust type | Excel side |
+|---|---|
+| `f64`, `i32`, `bool`, `String` | number, whole number, TRUE/FALSE, text |
+| `Option<T>` (parameters) | optional argument; `None` when omitted or empty |
+| `Vec<f64>`, `Vec<Vec<f64>>` | range or array of numbers; a returned `Vec<f64>` is a column |
+| `XlValue` | any value, inspected by your code |
+| `Result<T, XlError>` (returns) | the value, or an error such as `#DIV/0!`, `#NUM!`, `#N/A` |
+
+Notes:
+
+- Functions whose parameters and return are all `f64` take a fast path where
+  Excel coerces the arguments. In every other function xllforge converts the
+  values and text is never parsed as a number, so `"3"` gives `#VALUE!`.
+- Add `thread_safe` only to functions that touch no shared mutable state.
+  Excel then calls them from several calculation threads.
+- A panic never crosses into Excel. It surfaces as `#VALUE!` (or `#NUM!` on
+  the all-`f64` fast path).
+- Excel blocks `.xll` files that carry the internet zone mark (downloaded or
+  received by mail or chat). See [docs/RELEASING.md](docs/RELEASING.md).
+- All `#[xl_fn]` options are in [docs/MACRO.md](docs/MACRO.md).
+
 ## Documentation
 
 - [Design contract](docs/DESIGN.md)
