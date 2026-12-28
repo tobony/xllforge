@@ -60,6 +60,8 @@ pub const xlPrompt: i32 = 0x1000;
 // C-API-only functions.
 pub const xlFree: i32 = xlSpecial;
 pub const xlCoerce: i32 = 2 | xlSpecial;
+pub const xlSheetId: i32 = 4 | xlSpecial;
+pub const xlSheetNm: i32 = 5 | xlSpecial;
 pub const xlGetName: i32 = 9 | xlSpecial;
 
 // Worksheet and macro functions.

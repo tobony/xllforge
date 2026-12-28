@@ -21,6 +21,11 @@ xllforge-macros = { workspace = true, optional = true }
 name = "fp12_probe"
 crate-type = ["cdylib"]
 
+# Measures xlfCaller and reference arguments; see docs/ABI-NOTES.md.
+[[example]]
+name = "caller_probe"
+crate-type = ["cdylib"]
+
 # Benchmark; see docs/PERF.md.
 [[example]]
 name = "bench"
