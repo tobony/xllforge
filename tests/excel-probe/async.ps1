@@ -245,6 +245,27 @@ try {
             Show-Log 0
         }
     }
+    Section 'abort' {
+        foreach ($function in 'A.ABORT', 'A.ABORT.MAIN') {
+            foreach ($count in 1, 16) {
+                $app.Calculation = -4135
+                $sheet.Cells.Clear() | Out-Null
+                $sheet.Range('Z1').Value2 = 1
+                $sheet.Range("A1:A$count").Formula2 = "=$function(`$Z`$1)"
+                $sheet.Range('Z1').Value2 = 1500
+                $sheet.Range('D1').Select() | Out-Null
+                Start-Sleep -Milliseconds 200
+                Show-Log 0
+                [XllForge.Desktop]::Key($id, 0x78)
+                Start-Sleep -Milliseconds 400
+                $watch = [System.Diagnostics.Stopwatch]::StartNew()
+                [XllForge.Desktop]::Escape($id)
+                $state = $app.CalculationState
+                Write-Host "  $function x $($count): Excel stops $($watch.ElapsedMilliseconds) ms after Esc"
+                Show-Log
+            }
+        }
+    }
     Section 'interrupt' {
         foreach ($mode in 'manual', 'automatic') {
             foreach ($key in 'letter', '7', 'Down', 'Esc') {

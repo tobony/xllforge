@@ -140,6 +140,21 @@ fn start(label: &str, id: f64, ms: f64, handle: LPXLOPER12) {
     });
 }
 
+/// Asks for Esc every 50 ms and logs each new answer.
+fn poll_abort(label: &str, ms: f64) -> f64 {
+    let start = Instant::now();
+    let mut last = String::new();
+    while start.elapsed().as_millis() < ms as u128 {
+        let answer = show(sys::xlAbort, &mut []);
+        if answer != last {
+            log(&format!("{label} xlAbort {answer}"));
+            last = answer;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ms
+}
+
 fn register_event(procedure: &str, event: i32) -> String {
     let procedure = boundary::value(|| Ok(procedure));
     let number = boundary::value(|| Ok(event));
@@ -179,6 +194,8 @@ export_fn! {
             spec("a_never", "A.NEVER", ">BX$"),
             spec("a_busy", "A.BUSY", "BB$"),
             spec("a_events", "A.EVENTS", "QB"),
+            spec("a_abort", "A.ABORT", "BB$"),
+            spec("a_abort_main", "A.ABORT.MAIN", "BB"),
         ]);
         log("xlAutoOpen");
         log(&format!("ended: {}", register_event("a_ended", sys::xleventCalculationEnded)));
@@ -273,6 +290,10 @@ export_fn! {
         log(&format!("A.BUSY({ms}) done"));
         ms
     }
+
+    fn a_abort(ms: f64) -> f64 { poll_abort("A.ABORT", ms) }
+
+    fn a_abort_main(ms: f64) -> f64 { poll_abort("A.ABORT.MAIN", ms) }
 
     /// 1 unregisters the ended event by its registration number, as given by Excel.
     fn a_events(id: f64) -> LPXLOPER12 {
