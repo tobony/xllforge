@@ -45,7 +45,10 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    file that the free Excel-DNA IntelliSense add-in reads, so tooltips appear
    in the cell. Confirm the file format before implementing.
 
-6. **Async worksheet functions.** Run a slow function on a worker thread and
+6. **Done (2026-12-29): async worksheet functions.** See [ASYNC.md](ASYNC.md); verified in
+   64-bit Excel, x86 with the mock host only. Excel keeps its calculation open until the
+   results arrive, so this frees threads and allows interrupting, but users cannot work on
+   during a long wait; item 7 can do that. Original plan: Run a slow function on a worker thread and
    deliver the result with `xlAsyncReturn`, so Excel stays responsive.
 7. **RTD (real-time data).** Push live updates into cells through Excel's
    RTD mechanism.

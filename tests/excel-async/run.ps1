@@ -265,6 +265,16 @@ try {
                 while ($app.Workbooks.Count -gt 1) { $app.Workbooks.Item(2).Close($false) }
             }
         }
+        # Functions that return after their workbook has gone.
+        $script:sheet = $app.Workbooks.Add().Worksheets.Item(1)
+        Start-Pending '=C.STUBBORN(ROW(),$Z$1)' 8 2500
+        [XllForge.Desktop]::Escape($id)
+        $sheet.Parent.Close($false)
+        $script:sheet = $home1
+        $closed = Get-Counts
+        Start-Sleep -Milliseconds 3000
+        $later = Get-Counts
+        Check 'answers after the workbook was closed' ($app.Workbooks.Count -eq 1 -and $later.Finished - $closed.Finished -eq 8) "$($later.Finished - $closed.Finished) of 8"
         $home1 = $null
     }
 

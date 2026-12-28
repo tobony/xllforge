@@ -24,6 +24,7 @@ All are optional. Texts are string literals of at most 255 UTF-16 units.
 | `thread_safe` | Excel may call the function from several threads (`$`) | Off |
 | `volatile` | Recalculate the function whenever the sheet recalculates (`!`) | Off |
 | `broadcast` | Apply the function to every cell of a range, see [below](#whole-ranges-in-one-call) | Off |
+| `async` | Run the function on a thread of the add-in, see [ASYNC.md](ASYNC.md). Needs the feature `async` | Off |
 | `args(param = "...")` | Descriptions of parameters | None |
 
 - **Argument names** are the parameter names. `Option` parameters appear as `[name]`.
@@ -49,6 +50,7 @@ All are optional. Texts are string literals of at most 255 UTF-16 units.
 | Only `f64` and `XlMatrix`, as parameters and result | `B` for each `f64`, `K%` for each `XlMatrix` | `#NUM!` (returned as NaN or null) |
 | Anything else | All `Q` | `#VALUE!` |
 | With `broadcast` | All `Q` | `#VALUE!` |
+| With `async` | `>`, `Q` for each parameter, `X` | `#VALUE!` |
 
 The choice affects more than speed. For `B` and `K%` arguments Excel itself converts the
 input, including text such as `"3"`, and rejects errors before the call. For `Q` arguments
@@ -126,7 +128,8 @@ impl XlFunction for add { fn spec() -> FunctionSpec { /* names, "BBB$", help */ 
 `boundary::Function` handles errors and panics and writes them to the
 [error log](ERRORS.md) under the worksheet name. A `Q` function converts its arguments and
 calls the function inside `Function::value`. Functions that return `XlMatrix` on
-the fast path use `Function::matrix`, and `broadcast` uses `Function::broadcast`.
+the fast path use `Function::matrix`, and `broadcast` uses `Function::broadcast`. An `async`
+function has no result; it converts its arguments and passes a closure to `Function::start`.
 
 The enum has the same name as the function but is a type, so both can exist. `addin!`
 finds the specification through the function's path: `functions: [add, math::scale]`.
@@ -137,9 +140,11 @@ No linker sections or start-up code are involved. Consequences:
 - Use `#[xl_fn]` on free functions only, not inside `impl` blocks.
 - The crate must be available under the name `xllforge`.
 
-`addin!` takes two more options after `functions`: `diagnostics: "PREFIX"` adds the functions
+`addin!` takes more options after `functions`, in this order: `diagnostics: "PREFIX"` adds the functions
 `PREFIX.LASTERROR` and `PREFIX.ERRORS`, exported as `xllforge_last_error` and
-`xllforge_errors`, and `error_log: N` sets the size of the log. See [ERRORS.md](ERRORS.md).
+`xllforge_errors`, `error_log: N` sets the size of the log, see [ERRORS.md](ERRORS.md), and
+`async_workers: N` and `async_queue: N` are described in [ASYNC.md](ASYNC.md#threads-and-queue).
+An entry in `functions` can have a `#[cfg(...)]` attribute.
 
 `addin!` still accepts a list of `FunctionSpec` expressions for functions exported by
 hand. To mix both kinds, write macro functions as `<add as xllforge::XlFunction>::spec()`.
@@ -164,12 +169,12 @@ shows how to test the thunks of an add-in that forbids it.
 ## Compile errors
 
 These are reported at the offending code: generics, `self`, references (except a
-`&'static str` result), `impl Trait`, `async`, `unsafe`, `extern`, parameter patterns,
+`&'static str` result), `impl Trait`, `async fn`, `unsafe`, `extern`, parameter patterns,
 a missing result, unknown options or parameters, invalid names, and types without
 `FromXl` or `IntoXl`.
 
 Type text is limited to 255 characters, so a function can have 254 parameters, and one
-less for each of `thread_safe` and `volatile`. `K%` counts as two characters. Only the first 245 can have descriptions.
+less for each of `thread_safe` and `volatile`. An `async` function can have 252. `K%` counts as two characters. Only the first 245 can have descriptions.
 
 `crates/xllforge/tests/compile_fail.rs` checks messages and positions by running
 `cargo check --offline` on a generated crate.

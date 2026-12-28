@@ -6,8 +6,8 @@ xllforge turns Rust functions into worksheet functions for 32-bit and 64-bit
 desktop Excel on Windows. The result is a single `.xll` file with no .NET runtime
 and no COM registration.
 
-**Scope:** synchronous worksheet functions (UDFs), MSVC targets, stable Rust.
-**Out of scope:** async functions, RTD, ribbon, task panes, object handles.
+**Scope:** worksheet functions (UDFs), optionally asynchronous, MSVC targets, stable Rust.
+**Out of scope:** ribbon, task panes, object handles. RTD is [planned](docs/ROADMAP.md).
 
 ## Status
 
@@ -18,10 +18,11 @@ Early development; nothing is released yet.
 | Unit tests, layout checks for both targets | Pass in CI |
 | Undecorated export names, x64 and x86 | Measured with MSVC `link.exe`, see [ABI notes](docs/ABI-NOTES.md) |
 | Mock host tests, x64 and x86 | Pass in CI |
-| Real Excel, 64-bit (Excel 2021) | Pass, 62 of 62 |
+| Real Excel, 64-bit (Excel 2021) | Pass, 66 of 66 |
 | Real Excel, 32-bit | Not tested yet; the x86 build is covered by the mock host only |
 | `#[xl_fn]` macro | Done |
 | Error messages, `LASTERROR` and `ERRORS` | Tested in 64-bit Excel; x86 with the mock host |
+| Asynchronous functions (feature `async`) | Tested in 64-bit Excel; x86 with the mock host |
 | `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
 | Installer in release zips | Tested with 64-bit Excel 2021, started normally |
 | Argument help while typing | Tested in 64-bit Excel with Excel-DNA IntelliSense 1.9.0; not in 32-bit Excel |
@@ -47,6 +48,7 @@ In Excel, choose File > Options > Add-ins > Excel Add-ins > Go > Browse and pick
 =XF.SEQ(3)          1, 2, 3 in a column
 =XF.SCALE(A1:C9,2)  every cell times 2
 =XF.HEAD(150)       #NUM!, and =XF.LASTERROR() says why
+=XF.SLOWADD(2,3,1000)   5 after a second, without blocking a calculation thread
 ```
 
 The add-in source is [examples/hello](examples/hello/src/lib.rs). Run
@@ -151,6 +153,9 @@ Notes:
 - A cell shows only `#NUM!`. To say why, return `XlFailure::new(XlError::Num, "...")` and add
   `diagnostics: "MY"` to `addin!`. Users then get `=MY.LASTERROR(B3)` and `=MY.ERRORS()`.
   See [docs/ERRORS.md](docs/ERRORS.md).
+- `#[xl_fn(async)]` runs a function that waits, for example for a server, on a thread of the
+  add-in. Excel calculates other cells meanwhile, and Esc works at once. Needs the feature
+  `async`; see [docs/ASYNC.md](docs/ASYNC.md).
 - Add `thread_safe` only to functions that touch no shared mutable state.
   Excel then calls them from several calculation threads.
 - A panic never crosses into Excel. It surfaces as `#VALUE!` (or `#NUM!` on
@@ -165,6 +170,7 @@ Notes:
 - [Installing an add-in](docs/INSTALL.md)
 - [Argument help while typing](docs/INTELLISENSE.md)
 - [Error details](docs/ERRORS.md)
+- [Asynchronous functions](docs/ASYNC.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)
 - [Performance](docs/PERF.md)

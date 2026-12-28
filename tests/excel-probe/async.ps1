@@ -56,7 +56,7 @@ try {
     Copy-Item -LiteralPath $Dll -Destination $xll
     $session = Start-ExcelSession -Visible
     $app = $session.App
-    $watchdog = Start-Watchdog $session 240
+    $watchdog = Start-Watchdog $session 400
     $sheet = $app.Workbooks.Add().Worksheets.Item(1)
     Import-Xll $session $xll
     Show-Log

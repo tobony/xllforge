@@ -38,9 +38,14 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --target ${{ matrix.target }} -- -D warnings
+      # The hello add-in turns the feature async on for the whole workspace.
+      - name: Clippy without async
+        run: cargo clippy -p xllforge --all-targets --target ${{ matrix.target }} -- -D warnings
       # The x64 runner executes the x86 tests too.
       - name: Unit tests
         run: cargo test --workspace --target ${{ matrix.target }}
+      - name: Unit tests without async
+        run: cargo test -p xllforge --target ${{ matrix.target }}
       - name: Build
         run: cargo xtask build --release --target ${{ matrix.arch }}
       - name: Check exports
@@ -48,6 +53,7 @@ jobs:
           cargo xtask exports dist/win-${{ matrix.arch }}/xllforge-hello.xll
           --require 'xlAutoOpen,xlAutoClose,xlAutoAdd,xlAutoRemove,xlAutoFree12,xlAddInManagerInfo12'
           --forbid-decorated
+      # Runs the hello add-in without and with async.
       - name: Mock host test
         run: cargo xtask mock-test --release --target ${{ matrix.arch }}
       - uses: actions/upload-artifact@v7

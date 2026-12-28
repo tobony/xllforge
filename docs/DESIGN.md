@@ -1,6 +1,6 @@
 # xllforge design contract
 
-xllforge builds native Excel XLL add-ins in Rust. Scope: synchronous worksheet
+xllforge builds native Excel XLL add-ins in Rust. Scope: worksheet
 functions (UDFs) for 32-bit and 64-bit desktop Excel on Windows, MSVC targets.
 Async UDFs and RTD were added to the plan on 2026-12-29 (see
 `docs/ROADMAP.md`); each must stay an opt-in Cargo feature so the default
@@ -144,7 +144,7 @@ guard, error mapping, and a hidden `XlFunction` companion that yields the
 function paths (`functions: [add, hello]`). A function left out of that list
 is exported but not registered. Options: `name`, `export` (procedure name,
 default `xf_<fn>`), `category`, `help`, `thread_safe`, `volatile`,
-`broadcast`, `args(a = "...")`.
+`broadcast`, `async`, `args(a = "...")`.
 User crates compile under `#![forbid(unsafe_code)]`. Details: `docs/MACRO.md`.
 
 ## Error log
@@ -178,6 +178,29 @@ User guide: `docs/ERRORS.md`. Code: `failure.rs`, `errors.rs`, `diagnostics.rs`,
   listens. So the runtime first checks for a debugger or the `DBWIN_BUFFER` of a viewer
   (0.3 microseconds).
 - Recording is always on, `diagnostics` is opt-in. Neither adds a dependency.
+
+## Asynchronous functions
+
+User guide, sources and measurements: `docs/ASYNC.md`. Code: `src/asynchronous.rs`, only with the
+feature `async`.
+
+- Without the feature nothing of it is linked. An add-in without it, built before and after this
+  was added, differs only in time stamps and line numbers. `addin!` cannot see the features of
+  `xllforge`, so the exports come from the macro `__async_exports!`, which is empty without it.
+- The functions are blocking ones on `std` threads, not futures: Rust has no executor in its
+  standard library, and libraries with blocking calls are the common case.
+- `Answer` is the duty to answer a handle. Dropping it sends `#VALUE!`, so no path can forget
+  it. Excel would wait forever.
+- A full queue makes the calculation thread wait. The alternative, an error in the cell, would make
+  results depend on the load. The wait polls `xlAbort`.
+- All calls between two cancellations share one token. Queued calls are answered with `#N/A` in
+  the event handler; running ones answer when they return.
+- `xlAutoClose` first ends the pool, then unregisters, then clears the log. After its limit of
+  3 s, a flag under the lock keeps late results from Excel, and the reference to the
+  DLL is not given back.
+- The threads start with the first call. So `cargo xllforge describe` starts none.
+- The error log needs the calling cell, which only the thread of Excel can ask for. This costs
+  about 2 microseconds for each call, also for those that succeed. `error_log: 0` avoids it.
 
 ## Build tool and version information
 
@@ -245,7 +268,7 @@ User guide and behaviour: `docs/INSTALL.md`. Code: `crates/cargo-xllforge/templa
 ## mock-host CLI contract
 
 ```
-xll-mock-host <path-to-xll> [--call NAME ARG...]... [--close]
+xll-mock-host <path-to-xll> [--call NAME ARG... | --stress THREADS COUNT NAME ARG... | --wait | --cancel]... [--close]
 ```
 
 - Output: JSON lines on stdout. `{"event":"open","result":1}`,
@@ -264,9 +287,17 @@ xll-mock-host <path-to-xll> [--call NAME ARG...]... [--close]
   the same scalar in every cell; `ref:A3` or `ref:A1:A9` -> a reference. The n-th
   `--call` runs in cell `An` of `[Mock]Sheet1` and leaves its result there. The type text decides whether an array is passed
   as XLOPER12 or FP12.
+- Asynchronous functions (`>` and one `X`, which counts as one of the 4 arguments): the
+  `call` event has the result `{"pending":true}`, and the answer follows as
+  `{"event":"async","function":"XF.SLOWADD","cell":"A1","result":{"num":5.0}}` at any time.
+  `--wait` waits for all answers, for 60 s at most, and raises the event "ended". `--cancel`
+  raises "canceled" and "ended"; answers of the calls before it are reported as `ignored`.
+- `--stress` calls a thread-safe function from several threads, waits for the answers and reports only
+  `{"event":"stress","function":"...","results":[{"count":1000,"result":{...}}]}`.
 - Exit code 0 on success, 1 on failure with a JSON `{"event":"error",...}`
   line, 2 on wrong usage.
-- Extra events: `unregister`, `unhandled` (`xlfn`), and `leaks` (`count`,
+- Extra events: `register_event` (`procedure`, `number`), `cancel`, `unload` (`loaded` says whether the
+  DLL is still in memory after `--close`), `unregister`, `unhandled` (`xlfn`), and `leaks` (`count`,
   `registered`). The `count` in `free` is a running total.
 - The exe must export `MdCallBack12` undecorated on both targets.
 
