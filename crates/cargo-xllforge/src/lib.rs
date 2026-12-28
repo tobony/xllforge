@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+mod installer;
 mod json;
 mod pe;
 mod project;
@@ -22,7 +23,13 @@ pub const COMMANDS: &str = "  build [--release] [--target x64|x86|all] [-p <pack
       Print the exported names of a PE file and optionally check them
   package [--no-build] [-p <package>]
       Release build for both targets, export checks, zip files, SHA256SUMS.
-      --no-build packages the XLLs already in dist/ (use it after signing)
+      --no-build packages the XLLs already in dist/ (use it after signing).
+      Each zip contains install.cmd and uninstall.cmd for the users
+  install [-p <package>]
+      Install the XLL in dist/ that matches Excel for the current user, like
+      install.cmd in a release (Windows only). Build it first
+  uninstall [-p <package>]
+      Undo install
   sign --pfx <file> | --thumbprint <sha1> [--timestamp-url <url>] [--no-verify]
       Sign and verify dist/**/*.xll (Windows only). The PFX password is read
       from the environment variable XLLFORGE_PFX_PASSWORD";
@@ -184,6 +191,8 @@ pub fn run(context: &Context, command: &str, args: Vec<String>) -> Option<Result
         "build" => run_build(context, args),
         "exports" => run_exports(args),
         "package" => run_package(context, args),
+        "install" => run_installer(context, args, "install.ps1"),
+        "uninstall" => run_installer(context, args, "uninstall.ps1"),
         "sign" => run_sign(context, args),
         _ => return None,
     })
@@ -226,6 +235,27 @@ fn run_package(context: &Context, mut args: Args) -> Result {
         build(&project, package, &Target::ALL, true)?;
     }
     make_package(&project.dist(), package, &project.root)
+}
+
+fn run_installer(context: &Context, mut args: Args, script: &str) -> Result {
+    let package = args.value("-p")?;
+    args.finish()?;
+    let project = Project::load(&context.dir)?;
+    let package = context.package(&project, &package)?;
+    let dist = project.dist();
+    let built = |t: Target| {
+        let xll = format!("{}/{}.xll", t.dist_name(), package.name);
+        dist.join(xll).exists()
+    };
+    if script == "install.ps1" && !Target::ALL.into_iter().any(built) {
+        return Err(format!(
+            "no {}.xll in {}: run `{} build --release` first",
+            package.name,
+            dist.display(),
+            context.program
+        ));
+    }
+    installer::run(&dist, package, script)
 }
 
 fn run_sign(context: &Context, mut args: Args) -> Result {
@@ -318,6 +348,7 @@ fn make_package(dist: &Path, package: &Package, root: &Path) -> Result {
             archive::sha256_hex(&xll_data)
         );
         let mut entries = vec![(format!("{name}.xll"), xll_data)];
+        entries.extend(installer::files(package, target));
         for text in LICENSE_FILES {
             let places = [package.dir.join(text), root.join(text)];
             if let Some(path) = places.iter().find(|p| p.is_file()) {
@@ -387,6 +418,9 @@ mod tests {
         assert!(sums.contains(&line));
         let zip = read(&dist.join("demo-1.2.3-win-x64.zip")).unwrap();
         assert!(zip.windows(12).any(|w| w == b"LICENSEterms"));
+        for name in ["install.cmd", "uninstall.ps1", "README.txt"] {
+            assert!(zip.windows(name.len()).any(|w| w == name.as_bytes()));
+        }
         assert_eq!(
             sign::signable_files(&dist).unwrap(),
             [xll(Target::X64), xll(Target::X86)]
