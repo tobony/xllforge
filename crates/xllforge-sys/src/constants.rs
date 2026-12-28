@@ -63,6 +63,12 @@ pub const xlCoerce: i32 = 2 | xlSpecial;
 pub const xlSheetId: i32 = 4 | xlSpecial;
 pub const xlSheetNm: i32 = 5 | xlSpecial;
 pub const xlGetName: i32 = 9 | xlSpecial;
+pub const xlAsyncReturn: i32 = 16 | xlSpecial;
+pub const xlEventRegister: i32 = 17 | xlSpecial;
+
+// Events for xlEventRegister.
+pub const xleventCalculationEnded: i32 = 1;
+pub const xleventCalculationCanceled: i32 = 2;
 
 // Worksheet and macro functions.
 pub const xlfSetName: i32 = 88;

@@ -26,6 +26,11 @@ crate-type = ["cdylib"]
 name = "caller_probe"
 crate-type = ["cdylib"]
 
+# Measures native asynchronous functions; see docs/ASYNC.md.
+[[example]]
+name = "async_probe"
+crate-type = ["cdylib"]
+
 # Benchmark; see docs/PERF.md.
 [[example]]
 name = "bench"

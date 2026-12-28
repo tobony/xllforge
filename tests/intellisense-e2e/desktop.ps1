@@ -25,6 +25,17 @@ public static extern bool GetWindowRect(System.IntPtr window, out Rect rect);
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 public static extern bool SetProcessDPIAware();
 
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+static extern System.IntPtr SendMessageTimeoutW(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l, uint flags, uint timeout, out System.IntPtr result);
+
+// Milliseconds until the thread of the window handles a message, or -1 after the timeout.
+public static long Ping(int window, int timeout) {
+    System.IntPtr result;
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var ok = SendMessageTimeoutW((System.IntPtr)window, 0, System.IntPtr.Zero, System.IntPtr.Zero, 0, (uint)timeout, out result);
+    return ok == System.IntPtr.Zero ? -1 : watch.ElapsedMilliseconds;
+}
+
 static bool HasFocus(int pid) {
     uint owner;
     GetWindowThreadProcessId(GetForegroundWindow(), out owner);
@@ -68,6 +79,8 @@ public static void ControlA(int pid) {
 }
 
 public static void Escape(int pid) { Send(pid, Event(0x1b, 0, 0), Event(0x1b, 0, 2)); }
+
+public static void Key(int pid, int key) { Send(pid, Event(key, 0, 0), Event(key, 0, 2)); }
 
 public static void EscapeQuietly(int pid) {
     for (int i = 0; i < 3 && HasFocus(pid); i++) { Escape(pid); System.Threading.Thread.Sleep(200); }

@@ -85,6 +85,16 @@ function Stop-ExcelSession($Session) {
     }
 }
 
+# Kills the Excel of the session if it is still running after some time. A lost
+# asynchronous result makes Excel, and with it every call through COM, wait forever.
+function Start-Watchdog($Session, [int]$Seconds) {
+    $id = $Session.Process.Id
+    $started = $Session.Process.StartTime.Ticks
+    $script = "Start-Sleep $Seconds; `$p = Get-Process -Id $id -ErrorAction SilentlyContinue; " +
+        "if (`$p -and `$p.StartTime.Ticks -eq $started) { `$p.Kill() }"
+    return Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -Command $script"
+}
+
 function Get-PrivateMB($Session) {
     $Session.Process.Refresh()
     return [Math]::Round($Session.Process.PrivateMemorySize64 / 1MB, 1)
