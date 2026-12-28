@@ -90,6 +90,13 @@ $cases = @(
     @{ Cell = 'A37'; Formula = '=ROWS(S1#)*10+COLUMNS(S1#)'; Expected = @(, @('A37', 55.0)) }
     @{ Cell = 'A38'; Formula = '=XF.ERRORS(0)'; Expected = @(, @('A38', $ErrNum)) }
 
+    # Asynchronous functions. Programs wait for the results; tests/excel-async has the rest.
+    @{ Cell = 'A39'; Formula = '=XF.SLOWADD(2,3,100)'; Expected = @(, @('A39', 5.0)) }
+    @{ Cell = 'A40'; Formula = '=XF.SLOWADD(A39,1,0)*2'; Expected = @(, @('A40', 12.0)) }
+    @{ Cell = 'A41'; Formula = '=XF.SLOWADD(1,1,-1)'; Expected = @(, @('A41', $ErrNum)) }
+    @{ Cell = 'A42'; Formula = '=XF.LASTERROR(A41)'
+        Expected = @(, @('A42', 'XF.SLOWADD, {sheet}!A41: cannot wait -1 ms, only 0 to 60000')) }
+
     # 100,000 cells. The checks compare every cell with Excel's own result.
     @{ Cell = 'EA1'; Formula = '=XF.SCALE(AA1:DV1000,2)'; Expected = @(@('EA1', 2054.0), @('HV1000', 2000252.0)) }
     @{ Cell = 'IA1'; Formula = '=XF.RATIO(AA1:DV1000,4)'; Expected = @(, @('IA1', 256.75)) }

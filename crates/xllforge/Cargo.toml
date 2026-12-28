@@ -33,6 +33,12 @@ crate-type = ["cdylib"]
 name = "async_probe"
 crate-type = ["cdylib"]
 
+# Counts what happens to asynchronous calls; used by tests/excel-async.
+[[example]]
+name = "async_check"
+crate-type = ["cdylib"]
+required-features = ["macros", "async"]
+
 # Benchmark; see docs/PERF.md.
 [[example]]
 name = "bench"

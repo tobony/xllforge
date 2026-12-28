@@ -74,9 +74,15 @@ public static void Type(int pid, string text) {
     }
 }
 
-public static void ControlA(int pid) {
-    Send(pid, Event(0x11, 0, 0), Event(0x41, 0, 0), Event(0x41, 0, 2), Event(0x11, 0, 2));
+static void With(int pid, int modifier, int key) {
+    Send(pid, Event(modifier, 0, 0), Event(key, 0, 0), Event(key, 0, 2), Event(modifier, 0, 2));
 }
+
+public static void Control(int pid, int key) { With(pid, 0x11, key); }
+
+public static void Alt(int pid, int key) { With(pid, 0x12, key); }
+
+public static void ControlA(int pid) { Control(pid, 0x41); }
 
 public static void Escape(int pid) { Send(pid, Event(0x1b, 0, 0), Event(0x1b, 0, 2)); }
 
