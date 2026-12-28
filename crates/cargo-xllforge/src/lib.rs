@@ -1,6 +1,8 @@
 //! Library behind `cargo xllforge`. It is public so that the `xtask` of the xllforge
 //! repository can reuse it; it is not a stable API.
 
+#![forbid(unsafe_code)]
+
 mod archive;
 mod json;
 mod pe;
@@ -14,8 +16,7 @@ use std::path::{Path, PathBuf};
 pub use project::{Package, Project};
 
 /// The shared commands, for the usage text.
-pub const COMMANDS: &str = "\
-  build [--release] [--target x64|x86|all] [-p <package>]
+pub const COMMANDS: &str = "  build [--release] [--target x64|x86|all] [-p <package>]
       Build an add-in and copy it to dist/win-<arch>/<package>.xll
   exports <file> [--require name,name,...] [--forbid-decorated]
       Print the exported names of a PE file and optionally check them
@@ -26,8 +27,7 @@ pub const COMMANDS: &str = "\
       Sign and verify dist/**/*.xll (Windows only). The PFX password is read
       from the environment variable XLLFORGE_PFX_PASSWORD";
 
-const NEW_COMMAND: &str = "\
-  new <name> [--xllforge-path <dir>]
+const NEW_COMMAND: &str = "  new <name> [--xllforge-path <dir>]
       Create an add-in in the directory <name>. --xllforge-path uses a local
       checkout of xllforge instead of the one on GitHub";
 
@@ -262,6 +262,10 @@ pub fn write(path: &Path, data: &[u8]) -> Result {
 
 fn build(project: &Project, package: &Package, targets: &[Target], release: bool) -> Result {
     let (name, dll_name) = (&package.name, package.dll_name()?);
+    // All of them first, so that a missing one is reported before a long build.
+    for target in targets {
+        project.require_target(*target)?;
+    }
     for target in targets {
         let dll = project
             .cargo_build(&[name], *target, release)?

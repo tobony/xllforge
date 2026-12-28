@@ -126,7 +126,6 @@ impl Project {
 
     /// Builds packages for one target and returns the artifact directory.
     pub fn cargo_build(&self, packages: &[&str], target: Target, release: bool) -> Result<PathBuf> {
-        self.require_target(target)?;
         let mut command = Command::new(cargo());
         command
             .current_dir(&self.root)
@@ -154,7 +153,7 @@ impl Project {
 
     /// Fails with the command to run if the standard library for `target` is not
     /// installed. rustc would report "can't find crate for `core`" for every crate.
-    fn require_target(&self, target: Target) -> Result {
+    pub fn require_target(&self, target: Target) -> Result {
         let output = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
             .current_dir(&self.root)
             .args(["--print", "target-libdir", "--target", target.triple()])

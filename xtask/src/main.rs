@@ -8,8 +8,7 @@ use std::process::{Command, ExitCode};
 
 use cargo_xllforge::{read, write, Args, Context, Project, Result, Target, COMMANDS};
 
-const MOCK_TEST: &str = "\
-  mock-test [--release] [--target x64|x86|all]
+const MOCK_TEST: &str = "  mock-test [--release] [--target x64|x86|all]
       Run the hello add-in in xll-mock-host (Windows only)";
 
 const HELLO: &str = "xllforge-hello";
@@ -66,6 +65,7 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
     let dll_name = project.package(Some(HELLO), dir)?.dll_name()?;
     let mut failed = 0;
     for target in targets {
+        project.require_target(*target)?;
         let dir = project.cargo_build(&[HELLO, "xll-mock-host"], *target, release)?;
         // Kept out of dist/ so that a debug build never replaces a release build.
         let xll = dir.join(format!("{HELLO}.xll"));
