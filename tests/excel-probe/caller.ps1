@@ -28,7 +28,7 @@ try {
     $book = $app.Workbooks.Add()
     $sheet = $book.Worksheets.Item(1)
     $other = $book.Worksheets.Add()
-    $other.Name = "My 'data'"
+    $other.Name = "Bob's data"
     $other.Range('B2').Value2 = 7
     # The sheet with the formulas is not the active one, to tell them apart.
     $other.Activate()
@@ -52,7 +52,7 @@ try {
     $sheet.Range('A1').Value2 = 1; $sheet.Range('A2').Formula2 = '=1/0'
     foreach ($f in 'P.REF', 'P.REF.SAFE', 'P.REF.VOLATILE', 'P.REF.VOLATILE.SAFE') {
         Show 'same sheet' 'B3' "=$f(A1:A2)"
-        Show 'other sheet' 'B3' "=$f('My ''data'''!B2)"
+        Show 'other sheet' 'B3' "=$f('Bob''s data'!B2)"
     }
     Show 'two areas' 'B3' '=P.REF((A1,A2))'
     Show 'omitted' 'B3' '=P.REF()'
