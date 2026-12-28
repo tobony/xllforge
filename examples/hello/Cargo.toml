@@ -1,8 +1,10 @@
 [package]
 name = "xllforge-hello"
+description = "Example add-in for xllforge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 publish = false
 
 [lib]
@@ -10,3 +12,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 xllforge = { workspace = true }
+
+[build-dependencies]
+xllforge-build = { workspace = true }
