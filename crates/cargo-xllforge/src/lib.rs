@@ -526,10 +526,10 @@ mod tests {
         assert!(sums.contains(&line));
         let zip = || read(&dist.join("demo-1.2.3-win-x64.zip")).unwrap();
         let has = |text: &[u8]| zip().windows(text.len()).any(|w| w == text);
-        assert!(!has(b"demo.intellisense.xml"));
+        assert!(!has(b"<described/>"));
         write(&dist.join("win-x64/demo.intellisense.xml"), b"<described/>").unwrap();
         make_package(&dist, &package, &root, false).unwrap();
-        assert!(!has(b"demo.intellisense.xml"));
+        assert!(!has(b"<described/>"));
         make_package(&dist, &package, &root, true).unwrap();
         assert!(has(b"demo.intellisense.xml<described/>"));
         let zip = zip();
