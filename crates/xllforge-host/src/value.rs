@@ -44,6 +44,23 @@ pub fn json_str(s: &str) -> String {
 }
 
 impl Value {
+    /// Reads the handle that an add-in gives back.
+    ///
+    /// # Safety
+    /// `p` must be null or point to an initialised XLOPER12.
+    pub unsafe fn read_handle(p: *const Xloper12) -> Option<usize> {
+        if p.is_null() {
+            return None;
+        }
+        // SAFETY: readable per this function's contract; see `read` for the alignment.
+        let op = unsafe { p.read_unaligned() };
+        if op.xltype != XLTYPE_BIGDATA {
+            return None;
+        }
+        // SAFETY: `xltype` says that this member is active.
+        Some(unsafe { op.val.bigdata }.handle)
+    }
+
     pub fn to_json(&self) -> String {
         match self {
             // JSON has no NaN or infinity, and Excel shows them as #NUM! anyway.

@@ -13,6 +13,10 @@ pub enum Kind {
     U,
     /// `K%`, pointer to an FP12.
     K,
+    /// Pointer to the handle of an asynchronous call.
+    X,
+    /// `>` in place of the result of an asynchronous function.
+    Nothing,
 }
 
 /// One argument. All pointers are passed the same way, whatever they point to.
@@ -26,14 +30,19 @@ pub enum Returned {
     B(f64),
     Q(*mut Xloper12),
     K(*mut Fp12),
+    Nothing,
 }
 
 /// Splits a type text such as `QBQ$` into its return kind and argument kinds.
 pub fn parse_type_text(text: &str) -> Result<(Kind, Vec<Kind>), String> {
     // Trailing modifiers: volatile, thread-safe, macro-sheet, cluster-safe.
     let core = text.trim_end_matches(['!', '$', '#', '&']);
+    let (mut kinds, core) = match core.strip_prefix('>') {
+        Some(arguments) => (vec![Kind::Nothing], arguments),
+        None => (Vec::new(), core),
+    };
+    let is_async = !kinds.is_empty();
     let mut chars = core.chars().peekable();
-    let mut kinds = Vec::new();
     while let Some(c) = chars.next() {
         let large = chars.next_if_eq(&'%').is_some();
         kinds.push(match (c, large) {
@@ -41,6 +50,7 @@ pub fn parse_type_text(text: &str) -> Result<(Kind, Vec<Kind>), String> {
             ('Q', false) => Kind::Q,
             ('U', false) if !kinds.is_empty() => Kind::U,
             ('K', true) => Kind::K,
+            ('X', false) if is_async && !kinds.contains(&Kind::X) => Kind::X,
             _ => {
                 let percent = if large { "%" } else { "" };
                 return Err(format!(
@@ -51,6 +61,10 @@ pub fn parse_type_text(text: &str) -> Result<(Kind, Vec<Kind>), String> {
     }
     if kinds.is_empty() {
         return Err(format!("no return type in type text {text:?}"));
+    }
+    // Excel also uses `>` for functions that change their argument.
+    if is_async && !kinds.contains(&Kind::X) {
+        return Err(format!("no X argument in type text {text:?}"));
     }
     let ret = kinds.remove(0);
     if kinds.len() > 4 {
@@ -99,6 +113,9 @@ pub unsafe fn call(f: *const c_void, ret: Kind, slots: &[Slot]) -> Option<Return
         Kind::B => dispatch!(f, f64, slots, (), (a b c d)).map(Returned::B),
         Kind::Q | Kind::U => dispatch!(f, *mut Xloper12, slots, (), (a b c d)).map(Returned::Q),
         Kind::K => dispatch!(f, *mut Fp12, slots, (), (a b c d)).map(Returned::K),
+        Kind::X | Kind::Nothing => {
+            dispatch!(f, (), slots, (), (a b c d)).map(|()| Returned::Nothing)
+        }
     }
 }
 
@@ -109,14 +126,19 @@ mod tests {
 
     #[test]
     fn type_text() {
-        use Kind::{B, K, Q, U};
+        use Kind::{Nothing, B, K, Q, U, X};
         assert_eq!(parse_type_text("BBB$"), Ok((B, vec![B, B])));
         assert_eq!(parse_type_text("Q"), Ok((Q, vec![])));
         assert_eq!(parse_type_text("QQBQB!#"), Ok((Q, vec![Q, B, Q, B])));
         assert_eq!(parse_type_text("K%K%B$"), Ok((K, vec![K, B])));
         assert_eq!(parse_type_text("BK%QK%"), Ok((B, vec![K, Q, K])));
         assert_eq!(parse_type_text("QUB!"), Ok((Q, vec![U, B])));
-        for bad in ["", "$", "U", "BJ", "QBBBBB", "1Q", "K", "BK", "Q%", "%K"] {
+        assert_eq!(parse_type_text(">QBX$"), Ok((Nothing, vec![Q, B, X])));
+        assert_eq!(parse_type_text(">XQ$!"), Ok((Nothing, vec![X, Q])));
+        for bad in [
+            ">", ">Q", "QX", ">XX", "Q>X", "", "$", "U", "BJ", "QBBBBB", "1Q", "K", "BK", "Q%",
+            "%K",
+        ] {
             assert!(parse_type_text(bad).is_err(), "{bad}");
         }
     }

@@ -4,9 +4,12 @@
 use crate::abi::*;
 use crate::dispatch::{self, Kind, Returned, Slot};
 use crate::value::{json_str, payload, OwnedFp12, OwnedOper, Value};
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 /// Resolves an export of the loaded add-in, like `GetProcAddress`.
 pub type Resolver = Box<dyn Fn(&str) -> Option<usize> + Send>;
@@ -24,6 +27,18 @@ struct Registration {
     function: String,
 }
 
+/// An asynchronous call without an answer.
+struct Pending {
+    function: String,
+    row: usize,
+    canceled: bool,
+}
+
+thread_local! {
+    /// Row of the function that this thread is calling.
+    static CALLER: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
 pub struct Host {
     module_path: String,
     resolve: Resolver,
@@ -34,8 +49,17 @@ pub struct Host {
     allocations: HashMap<usize, OwnedOper>,
     /// Column A of the only sheet: the result of the n-th call is in row n.
     cells: Vec<Value>,
-    /// Row of the function that is running.
-    caller: Option<i32>,
+    /// Asynchronous calls by handle.
+    pending: HashMap<usize, Pending>,
+    next_handle: usize,
+    /// Addresses of the handlers by event.
+    handlers: HashMap<i32, usize>,
+    /// The thread that opens and closes the add-in.
+    main: ThreadId,
+    /// `xlAutoClose` has returned.
+    closed: bool,
+    /// Counts results instead of printing them.
+    tally: Option<BTreeMap<String, usize>>,
     /// Number of `xlAutoFree12` calls so far.
     frees: usize,
     failed: bool,
@@ -57,7 +81,12 @@ impl Host {
             next_id: 1,
             allocations: HashMap::new(),
             cells: Vec::new(),
-            caller: None,
+            pending: HashMap::new(),
+            next_handle: 1,
+            handlers: HashMap::new(),
+            main: std::thread::current().id(),
+            closed: false,
+            tally: None,
             frees: 0,
             failed: false,
         }
@@ -88,19 +117,119 @@ impl Host {
         self.emit("leaks", &fields);
     }
 
-    /// Starts a call from the next cell.
-    fn enter_cell(&mut self) {
-        self.caller = Some(self.cells.len() as i32);
+    /// From now on, every callback is an error.
+    pub fn set_closed(&mut self) {
+        self.closed = true;
+        if !self.pending.is_empty() {
+            let count = self.pending.len();
+            self.error(&format!("{count} asynchronous calls were never answered"));
+        }
+    }
+
+    /// Takes the next cell for a call and returns its row.
+    fn enter_cell(&mut self) -> usize {
         self.cells.push(Value::Nil);
+        self.cells.len() - 1
     }
 
     /// Stores what the calling cell shows; of an array, only the first cell.
-    fn set_cell(&mut self, value: &Value) {
-        if let Some(cell) = self.cells.last_mut() {
-            *cell = match value {
-                Value::Multi { values, .. } => values[0].clone(),
-                value => value.clone(),
+    fn set_cell(&mut self, row: usize, value: &Value) {
+        self.cells[row] = match value {
+            Value::Multi { values, .. } => values[0].clone(),
+            value => value.clone(),
+        };
+    }
+
+    /// Puts a result in its cell and reports it, or only counts it.
+    fn show(&mut self, event: &str, function: &str, row: usize, value: &Value) {
+        self.set_cell(row, value);
+        let result = value.to_json();
+        if let Some(tally) = &mut self.tally {
+            *tally.entry(result).or_default() += 1;
+            return;
+        }
+        let place = match event {
+            "call" => String::new(),
+            _ => format!(",\"cell\":\"A{}\"", row + 1),
+        };
+        let function = json_str(function);
+        self.emit(
+            event,
+            &format!(",\"function\":{function}{place},\"result\":{result}"),
+        );
+    }
+
+    /// Makes the handle of a new asynchronous call.
+    fn new_handle(&mut self, function: &str, row: usize) -> Xloper12 {
+        let handle = self.next_handle;
+        self.next_handle += 1;
+        let pending = Pending {
+            function: function.into(),
+            row,
+            canceled: false,
+        };
+        self.pending.insert(handle, pending);
+        let bigdata = XlBigData { handle, size: 0 };
+        Xloper12 {
+            val: XlVal { bigdata },
+            xltype: XLTYPE_BIGDATA,
+        }
+    }
+
+    /// `xlAsyncReturn`. Real Excel accepts unknown handles silently.
+    ///
+    /// # Safety
+    /// As for [`callback`].
+    unsafe fn async_return(&mut self, args: &[*mut Xloper12], res: *mut Xloper12) -> i32 {
+        let [handle, value] = args else {
+            self.error("xlAsyncReturn: wrong number of arguments");
+            return XLRET_INV_COUNT;
+        };
+        // SAFETY: both are valid XLOPER12s per this function's contract.
+        let (handle, value) = unsafe { (Value::read_handle(*handle), Value::read(*value)) };
+        let (handle, value) = match (handle, value) {
+            (Some(handle), Ok(value)) => (handle, value),
+            (None, _) => {
+                self.error("xlAsyncReturn: the first argument is not a handle");
+                return XLRET_INV_XLOPER;
+            }
+            (_, Err(e)) => {
+                self.error(&format!("xlAsyncReturn: {e}"));
+                return XLRET_INV_XLOPER;
+            }
+        };
+        if !res.is_null() {
+            // Excel writes this, and not the documented TRUE.
+            let result = Xloper12 {
+                val: XlVal { raw: [0; 3] },
+                xltype: 0,
             };
+            // SAFETY: writable per this function's contract.
+            unsafe { res.write_unaligned(result) };
+        }
+        let Some(call) = self.pending.remove(&handle) else {
+            self.error("xlAsyncReturn: unknown handle, or answered twice");
+            return XLRET_SUCCESS;
+        };
+        let event = if call.canceled { "ignored" } else { "async" };
+        self.show(event, &call.function, call.row, &value);
+        XLRET_SUCCESS
+    }
+
+    fn register_event(&mut self, procedure: &str, event: i32) -> Value {
+        let fields = format!(",\"procedure\":{},\"number\":{event}", json_str(procedure));
+        self.emit("register_event", &fields);
+        match (self.resolve)(procedure) {
+            Some(address) if [EVENT_ENDED, EVENT_CANCELED].contains(&event) => {
+                self.handlers.insert(event, address);
+                Value::Num(f64::from(event))
+            }
+            _ => {
+                self.error(&format!(
+                    "xlEventRegister: no export named {procedure:?} or no event {event}"
+                ));
+                Value::Num(0.0)
+            }
         }
     }
 
@@ -270,6 +399,10 @@ pub unsafe fn callback(
     res: *mut Xloper12,
 ) -> i32 {
     let mut host = lock(host);
+    if host.closed {
+        host.error(&format!("callback {xlfn} after xlAutoClose"));
+        return XLRET_FAILED;
+    }
     if !(0..=255).contains(&count) {
         host.error(&format!("callback {xlfn}: invalid argument count {count}"));
         return XLRET_INV_COUNT;
@@ -281,6 +414,16 @@ pub unsafe fn callback(
         n => unsafe { std::slice::from_raw_parts(args, n as usize) },
     };
 
+    if xlfn == XL_ASYNC_RETURN {
+        // SAFETY: forwarded from the caller.
+        return unsafe { host.async_return(args, res) };
+    }
+    if std::thread::current().id() != host.main && CALLER.get().is_none() {
+        host.error(&format!(
+            "callback {xlfn} on a thread that Excel did not call"
+        ));
+        return XLRET_FAILED;
+    }
     // xlFree must not decode its arguments: that would hide a double free.
     if xlfn == XL_FREE {
         for p in args {
@@ -294,6 +437,7 @@ pub unsafe fn callback(
         XL_COERCE,
         XL_SHEET_ID,
         XL_SHEET_NM,
+        XL_EVENT_REGISTER,
         XLF_CALLER,
         XLF_REGISTER,
         XLF_UNREGISTER,
@@ -334,10 +478,13 @@ pub unsafe fn callback(
                 None => return XLRET_FAILED,
             }
         }
-        (XLF_CALLER, []) => match host.caller {
+        (XL_EVENT_REGISTER, [Value::Str(procedure), Value::Num(event)]) => {
+            host.register_event(procedure, *event as i32)
+        }
+        (XLF_CALLER, []) => match CALLER.get() {
             Some(row) => Value::Ref(Area {
-                first_row: row,
-                last_row: row,
+                first_row: row as i32,
+                last_row: row as i32,
                 first_column: 0,
                 last_column: 0,
             }),
@@ -359,7 +506,118 @@ pub unsafe fn callback(
     };
     // SAFETY: `res` is null or writable per this function's contract.
     unsafe { host.give(&result, res) };
+    if let (XL_EVENT_REGISTER, Value::Num(id), false) = (xlfn, &result, res.is_null()) {
+        // Excel gives a whole number, which can be negative.
+        let result = Xloper12 {
+            val: XlVal { w: -(*id as i32) },
+            xltype: XLTYPE_INT,
+        };
+        // SAFETY: as above.
+        unsafe { res.write_unaligned(result) };
+    }
     XLRET_SUCCESS
+}
+
+/// Calls the handler of a calculation event, if the add-in has registered one.
+///
+/// # Safety
+/// The registered procedures must take no arguments.
+unsafe fn raise(host: &Mutex<Host>, event: i32) {
+    let Some(address) = lock(host).handlers.get(&event).copied() else {
+        return;
+    };
+    // SAFETY: event handlers have this signature by the XLL interface.
+    let handler = unsafe {
+        std::mem::transmute::<*const c_void, unsafe extern "system" fn()>(address as *const c_void)
+    };
+    // SAFETY: as above.
+    unsafe { handler() };
+}
+
+/// Interrupts the calculation, as a key press does in Excel. Results of the calls so far
+/// are reported as `ignored`.
+///
+/// # Safety
+/// The event handlers of the add-in must take no arguments.
+pub unsafe fn cancel(host: &Mutex<Host>) {
+    for call in lock(host).pending.values_mut() {
+        call.canceled = true;
+    }
+    lock(host).emit("cancel", "");
+    // SAFETY: forwarded to the caller.
+    unsafe {
+        raise(host, EVENT_CANCELED);
+        raise(host, EVENT_ENDED);
+    }
+}
+
+/// Waits until every asynchronous call has been answered, then ends the calculation.
+///
+/// # Safety
+/// The event handlers of the add-in must take no arguments.
+pub unsafe fn wait(host: &Mutex<Host>, timeout: Duration) -> Result<(), String> {
+    let end = Instant::now() + timeout;
+    loop {
+        let count = lock(host).pending.len();
+        if count == 0 {
+            break;
+        }
+        if Instant::now() > end {
+            return Err(format!("{count} asynchronous calls were not answered"));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // SAFETY: forwarded to the caller.
+    unsafe { raise(host, EVENT_ENDED) };
+    Ok(())
+}
+
+/// Calls a function `count` times from several threads and reports how often each result
+/// came, in one `stress` event.
+///
+/// # Safety
+/// As for [`call_function`], and the function must be thread-safe.
+pub unsafe fn stress(
+    host: &Mutex<Host>,
+    threads: usize,
+    count: usize,
+    name: &str,
+    args: &[Value],
+    timeout: Duration,
+) -> Result<(), String> {
+    lock(host).tally = Some(BTreeMap::new());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let one = || {
+        while next.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < count {
+            // SAFETY: forwarded to the caller.
+            unsafe { call_function(host, name, args) }?;
+        }
+        Ok(())
+    };
+    let called = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(one)).collect();
+        threads
+            .into_iter()
+            .map(|t| t.join().unwrap_or_else(|_| Err("a thread panicked".into())))
+            .collect::<Result<Vec<()>, String>>()
+    });
+    // SAFETY: forwarded to the caller.
+    let waited = unsafe { wait(host, timeout) };
+    let mut host = lock(host);
+    let results: Vec<String> = host
+        .tally
+        .take()
+        .unwrap_or_default()
+        .iter()
+        .map(|(result, count)| format!("{{\"count\":{count},\"result\":{result}}}"))
+        .collect();
+    let fields = format!(
+        ",\"function\":{},\"results\":[{}]",
+        json_str(name),
+        results.join(",")
+    );
+    host.emit("stress", &fields);
+    called.and(waited)
 }
 
 /// Calls a registered worksheet function the way a cell would and emits the
@@ -379,10 +637,11 @@ pub unsafe fn call_function(host: &Mutex<Host>, name: &str, args: &[Value]) -> R
             .ok_or_else(|| format!("function {name:?} is not registered"))?;
         (reg, (host.resolve)("xlAutoFree12"))
     };
-    lock(host).enter_cell();
+    let row = lock(host).enter_cell();
+    let outer = CALLER.replace(Some(row));
     // SAFETY: forwarded to the caller.
-    let result = unsafe { call_registered(host, name, args, &reg, free12) };
-    lock(host).caller = None;
+    let result = unsafe { call_registered(host, name, args, &reg, row, free12) };
+    CALLER.set(outer);
     result
 }
 
@@ -393,26 +652,24 @@ unsafe fn call_registered(
     name: &str,
     args: &[Value],
     reg: &Registration,
+    row: usize,
     free12: Option<usize>,
 ) -> Result<(), String> {
     let (ret, kinds) = dispatch::parse_type_text(&reg.type_text)?;
-    if args.len() > kinds.len() {
+    let expected = kinds.iter().filter(|k| **k != Kind::X).count();
+    if args.len() > expected {
         return Err(format!(
-            "{name} takes at most {} arguments, got {}",
-            kinds.len(),
+            "{name} takes at most {expected} arguments, got {}",
             args.len()
         ));
     }
-    let emit = |value: &Value| {
-        let fields = format!(
-            ",\"function\":{},\"result\":{}",
-            json_str(&reg.function),
-            value.to_json()
-        );
-        let mut host = lock(host);
-        host.set_cell(value);
-        host.emit("call", &fields);
-    };
+    // Everything below is by position in the type text, so the handle needs a place.
+    let mut args = args.to_vec();
+    if let Some(handle) = kinds.iter().position(|k| *k == Kind::X) {
+        args.resize(args.len().max(handle), Value::Missing);
+        args.insert(handle, Value::Missing);
+    }
+    let emit = |value: &Value| lock(host).show("call", &reg.function, row, value);
     // Only U arguments receive references.
     let args: Vec<Value> = args
         .iter()
@@ -430,10 +687,14 @@ unsafe fn call_registered(
         .collect();
     let mut blocks = Vec::new();
     let mut slots = Vec::with_capacity(kinds.len());
+    let mut handle = Xloper12::nil();
+    // Only used through this pointer from here on, like the add-in does.
+    let handle = &raw mut handle;
     for (i, kind) in kinds.iter().enumerate() {
         let arg = args.get(i).unwrap_or(&Value::Missing);
         match (kind, arg) {
             (Kind::Q | Kind::U, _) => slots.push(Slot::P((&raw mut opers[i].oper).cast())),
+            (Kind::X | Kind::Nothing, _) => slots.push(Slot::P(handle.cast())),
             (Kind::K, _) => match OwnedFp12::new(arg) {
                 Some(mut block) => {
                     slots.push(Slot::P(block.as_mut_ptr().cast()));
@@ -461,6 +722,18 @@ unsafe fn call_registered(
         }
     }
 
+    if ret == Kind::Nothing {
+        let mut host = lock(host);
+        // SAFETY: `handle` points to a live local.
+        unsafe { handle.write(host.new_handle(&reg.function, row)) };
+        if host.tally.is_none() {
+            let function = json_str(&reg.function);
+            host.emit(
+                "call",
+                &format!(",\"function\":{function},\"result\":{{\"pending\":true}}"),
+            );
+        }
+    }
     // SAFETY: the slots follow the registered type text, which describes the
     // export per this function's contract; `opers` and `blocks` keep the
     // pointers valid.
@@ -469,6 +742,12 @@ unsafe fn call_registered(
     let result = match returned {
         Returned::B(n) => {
             emit(&Value::Num(n));
+            return Ok(());
+        }
+        // The answer comes later. The arguments and the handle are gone from here on.
+        Returned::Nothing => {
+            // SAFETY: `handle` points to a live local.
+            unsafe { handle.write_volatile(Xloper12::nil()) };
             return Ok(());
         }
         // Excel copies the block and never gives it back.
@@ -511,8 +790,10 @@ unsafe fn call_registered(
         unsafe { free12(result) };
         let mut host = lock(host);
         host.frees += 1;
-        let fields = format!(",\"count\":{}", host.frees);
-        host.emit("free", &fields);
+        if host.tally.is_none() {
+            let fields = format!(",\"count\":{}", host.frees);
+            host.emit("free", &fields);
+        }
     }
     Ok(())
 }
@@ -842,5 +1123,127 @@ mod tests {
         free(&host, &mut res);
         let bad = [s("x"), Value::Num(f64::from(XLTYPE_NUM))];
         assert_eq!(excel(&host, XL_COERCE, &bad).0, XLRET_FAILED);
+    }
+
+    /// Functions of an asynchronous add-in. They need a host they can find.
+    mod asynchronous {
+        use super::*;
+        use std::sync::OnceLock;
+
+        static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
+        static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        static CANCELED: AtomicUsize = AtomicUsize::new(0);
+        static ENDED: AtomicUsize = AtomicUsize::new(0);
+
+        extern "system" fn canceled() {
+            CANCELED.fetch_add(1, Ordering::SeqCst);
+        }
+        extern "system" fn ended() {
+            ENDED.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn answer(handle: usize, value: &Value) {
+            let mut value = OwnedOper::new(value);
+            let mut handle = Xloper12 {
+                val: XlVal {
+                    bigdata: XlBigData { handle, size: 0 },
+                },
+                xltype: XLTYPE_BIGDATA,
+            };
+            let args = [&raw mut handle, &raw mut value.oper];
+            let mut res = Xloper12::nil();
+            // SAFETY: all pointers refer to live locals.
+            let status = unsafe {
+                callback(
+                    HOST.get().unwrap(),
+                    XL_ASYNC_RETURN,
+                    2,
+                    args.as_ptr(),
+                    &mut res,
+                )
+            };
+            assert_eq!((status, res.xltype), (XLRET_SUCCESS, 0));
+        }
+
+        /// Answers after some milliseconds with their number.
+        extern "system" fn slow(ms: f64, handle: *const Xloper12) {
+            // SAFETY: the host passes a handle.
+            let handle = unsafe { Value::read_handle(handle) }.unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms as u64));
+                answer(handle, &Value::Num(ms));
+            });
+        }
+
+        fn take_lines() -> Vec<String> {
+            std::mem::take(&mut LINES.lock().unwrap())
+        }
+
+        // One test, because all of it shares the host.
+        #[test]
+        fn life_of_asynchronous_calls() {
+            let resolve = |name: &str| match name {
+                "slow" => Some(slow as *const () as usize),
+                "canceled" => Some(canceled as *const () as usize),
+                "ended" => Some(ended as *const () as usize),
+                _ => None,
+            };
+            let sink = |line: &str| LINES.lock().unwrap().push(line.into());
+            let host = HOST.get_or_init(|| {
+                Mutex::new(Host::new(MODULE.into(), Box::new(resolve), Box::new(sink)))
+            });
+            assert_ne!(
+                register(host, "slow", ">BX$", "SLOW"),
+                Value::Err(ERR_VALUE)
+            );
+            for (procedure, event) in [("canceled", EVENT_CANCELED), ("ended", EVENT_ENDED)] {
+                let args = [s(procedure), Value::Num(f64::from(event))];
+                let (status, id) = excel(host, XL_EVENT_REGISTER, &args);
+                assert_eq!((status, id.xltype), (XLRET_SUCCESS, XLTYPE_INT));
+            }
+            take_lines();
+            let call = |ms: f64| {
+                // SAFETY: the type text matches the function.
+                unsafe { call_function(host, "SLOW", &[Value::Num(ms)]) }.unwrap()
+            };
+            let limit = Duration::from_secs(30);
+            call(1.0);
+            // SAFETY (here and below): the handlers take no arguments.
+            unsafe { wait(host, limit) }.unwrap();
+            assert_eq!(ENDED.load(Ordering::SeqCst), 1);
+            let pending = r#"{"event":"call","function":"SLOW","result":{"pending":true}}"#;
+            let done = r#"{"event":"async","function":"SLOW","cell":"A1","result":{"num":1.0}}"#;
+            assert_eq!(take_lines(), [pending, done]);
+
+            call(50.0);
+            // SAFETY: see above.
+            unsafe { cancel(host) };
+            assert_eq!(CANCELED.load(Ordering::SeqCst), 1);
+            assert_eq!(ENDED.load(Ordering::SeqCst), 2);
+            // SAFETY: see above.
+            assert!(unsafe { wait(host, Duration::ZERO) }.is_err());
+            // SAFETY: see above.
+            unsafe { wait(host, limit) }.unwrap();
+            let late = r#"{"event":"ignored","function":"SLOW","cell":"A2","result":{"num":50.0}}"#;
+            assert_eq!(take_lines(), [pending, r#"{"event":"cancel"}"#, late]);
+
+            // SAFETY: the function is thread-safe.
+            unsafe { stress(host, 4, 200, "SLOW", &[Value::Num(2.0)], limit) }.unwrap();
+            let all = r#"{"event":"stress","function":"SLOW","results":[{"count":200,"result":{"num":2.0}}]}"#;
+            assert_eq!(take_lines(), [all]);
+            assert!(!lock(host).failed());
+
+            // What an add-in must not do.
+            answer(1, &Value::Nil);
+            assert!(take_lines()[0].contains("answered twice"));
+            let other = std::thread::spawn(|| excel(HOST.get().unwrap(), XLF_CALLER, &[]).0);
+            assert_eq!(other.join().unwrap(), XLRET_FAILED);
+            assert!(take_lines()[0].contains("on a thread that Excel did not call"));
+            call(100.0);
+            lock(host).set_closed();
+            assert!(take_lines()[1].contains("1 asynchronous calls were never answered"));
+            assert_eq!(excel(host, XL_GET_NAME, &[]).0, XLRET_FAILED);
+            assert!(take_lines()[0].contains("after xlAutoClose"));
+        }
     }
 }

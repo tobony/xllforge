@@ -34,8 +34,19 @@ fn main() -> ExitCode {
 fn run(cli: &cli::Cli) -> Result<bool, String> {
     let add_in = xllforge_host::AddIn::load(&cli.xll, Box::new(|line| println!("{line}")))?;
     add_in.open();
-    for (name, args) in &cli.calls {
-        add_in.call(name, args);
+    let limit = std::time::Duration::from_secs(60);
+    for step in &cli.steps {
+        match step {
+            cli::Step::Call(name, args) => add_in.call(name, args),
+            cli::Step::Stress {
+                threads,
+                count,
+                name,
+                args,
+            } => add_in.stress(*threads, *count, name, args, limit),
+            cli::Step::Wait => add_in.wait(limit),
+            cli::Step::Cancel => add_in.cancel(),
+        }
     }
     Ok(add_in.finish(cli.close))
 }

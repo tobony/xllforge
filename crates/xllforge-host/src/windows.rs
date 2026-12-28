@@ -5,12 +5,14 @@ use crate::host::{self, lock, Host, Sink};
 use crate::value::Value;
 use std::ffi::{c_char, c_void, CString};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *const c_void;
     fn FreeLibrary(module: *mut c_void) -> i32;
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
 }
 
 static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
@@ -57,6 +59,7 @@ fn call_auto(module: usize, name: &str) -> Result<i32, String> {
 /// A loaded add-in. Everything that happens is reported as JSON lines to the sink, and
 /// failures make [`AddIn::finish`] return false.
 pub struct AddIn {
+    path: Vec<u16>,
     module: usize,
     host: &'static Mutex<Host>,
 }
@@ -77,7 +80,11 @@ impl AddIn {
         HOST.set(Mutex::new(Host::new(path.into(), resolve, sink)))
             .map_err(|_| "this process has already loaded an add-in")?;
         let host = HOST.get().ok_or("no host")?;
-        Ok(Self { module, host })
+        Ok(Self {
+            path: wide,
+            module,
+            host,
+        })
     }
 
     fn auto(&self, name: &str, event: &str) {
@@ -105,12 +112,47 @@ impl AddIn {
         }
     }
 
+    fn report(&self, result: Result<(), String>) {
+        if let Err(e) = result {
+            lock(self.host).error(&e);
+        }
+    }
+
+    /// Waits until all asynchronous calls have their results.
+    pub fn wait(&self, timeout: Duration) {
+        // SAFETY: the add-in registered its own handlers.
+        self.report(unsafe { host::wait(self.host, timeout) });
+    }
+
+    /// Interrupts the calculation.
+    pub fn cancel(&self) {
+        // SAFETY: as above.
+        unsafe { host::cancel(self.host) };
+    }
+
+    /// Calls a thread-safe function many times from several threads at once.
+    pub fn stress(
+        &self,
+        threads: usize,
+        count: usize,
+        name: &str,
+        args: &[Value],
+        timeout: Duration,
+    ) {
+        // SAFETY: the add-in registered the type text for its own export.
+        self.report(unsafe { host::stress(self.host, threads, count, name, args, timeout) });
+    }
+
     /// Reports leaks and returns whether everything succeeded.
     pub fn finish(self, close: bool) -> bool {
         if close {
             self.auto("xlAutoClose", "close");
+            lock(self.host).set_closed();
             // SAFETY: nothing calls into the add-in after this point.
             unsafe { FreeLibrary(self.module as *mut c_void) };
+            // SAFETY: the path is NUL-terminated.
+            let loaded = !unsafe { GetModuleHandleW(self.path.as_ptr()) }.is_null();
+            lock(self.host).emit("unload", &format!(",\"loaded\":{loaded}"));
         }
         let mut host = lock(self.host);
         host.report_leaks();

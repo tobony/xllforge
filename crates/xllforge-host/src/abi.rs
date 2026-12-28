@@ -13,6 +13,8 @@ pub const XLTYPE_MISSING: u32 = 0x0080;
 pub const XLTYPE_NIL: u32 = 0x0100;
 pub const XLTYPE_SREF: u32 = 0x0400;
 pub const XLTYPE_INT: u32 = 0x0800;
+/// The handle of an asynchronous call.
+pub const XLTYPE_BIGDATA: u32 = 0x0802;
 pub const XLBIT_XLFREE: u32 = 0x1000;
 pub const XLBIT_DLLFREE: u32 = 0x4000;
 /// Everything that is a type rather than an ownership flag.
@@ -29,6 +31,10 @@ pub const XL_COERCE: i32 = 0x4002;
 pub const XL_SHEET_ID: i32 = 0x4004;
 pub const XL_SHEET_NM: i32 = 0x4005;
 pub const XL_GET_NAME: i32 = 0x4009;
+pub const XL_ASYNC_RETURN: i32 = 0x4010;
+pub const XL_EVENT_REGISTER: i32 = 0x4011;
+pub const EVENT_ENDED: i32 = 1;
+pub const EVENT_CANCELED: i32 = 2;
 pub const XLF_SET_NAME: i32 = 88;
 pub const XLF_CALLER: i32 = 89;
 pub const XLF_REGISTER: i32 = 149;
@@ -93,6 +99,14 @@ pub struct XlMref {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct XlBigData {
+    /// A number in the shape of a pointer.
+    pub handle: usize,
+    pub size: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub union XlVal {
     pub num: f64,
     pub str: *mut u16,
@@ -102,6 +116,7 @@ pub union XlVal {
     pub array: XlArray,
     pub sref: XlSref,
     pub mref: XlMref,
+    pub bigdata: XlBigData,
     /// Stands in for the flow member, the largest.
     pub raw: [u64; 3],
 }
