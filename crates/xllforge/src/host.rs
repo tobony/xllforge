@@ -18,8 +18,9 @@ pub(crate) struct Excel;
 
 impl Host for Excel {
     fn call(&self, xlfn: i32, result: &mut XLOPER12, args: &mut [LPXLOPER12]) -> i32 {
-        // SAFETY: `call_with` below, the only caller, passes live values. It runs
-        // only in exported functions, on the thread on which Excel called them.
+        // SAFETY: the only callers are `call_with` and `async_return` below, which pass
+        // live values. The first runs only in exported functions, on the thread on which
+        // Excel called them. The second may run on any thread.
         unsafe { sys::excel12v(xlfn, result, args) }
     }
 }
@@ -42,6 +43,19 @@ pub(crate) fn call_with<T>(
     let mut ignored = XLOPER12::NIL;
     host.call(sys::xlFree, &mut ignored, &mut [&mut result]);
     Ok(value)
+}
+
+/// Gives Excel the result of an asynchronous function and returns the status. The value
+/// stays ours. Excel writes no result, whatever its documentation says, so there is
+/// nothing to free; no other callback would be allowed here.
+#[cfg(feature = "async")]
+pub(crate) fn async_return(host: &dyn Host, handle: &mut XLOPER12, value: &mut OwnedOper) -> i32 {
+    let mut ignored = XLOPER12::NIL;
+    host.call(
+        sys::xlAsyncReturn,
+        &mut ignored,
+        &mut [handle, value.as_ptr()],
+    )
 }
 
 /// Calls Excel with arguments of our own and copies the result.

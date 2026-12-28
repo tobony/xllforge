@@ -49,7 +49,9 @@ mod win {
 ///
 /// # Safety
 ///
-/// - Must run while Excel is calling into the add-in, on that thread.
+/// - Must run while Excel is calling into the add-in, on that thread. Only
+///   [`xlAsyncReturn`](crate::xlAsyncReturn) is allowed on every thread, at any time
+///   before the add-in is unloaded.
 /// - Every pointer in `args` must be valid for what `xlfn` expects.
 /// - `result` must be null or valid for writing one `XLOPER12`.
 ///

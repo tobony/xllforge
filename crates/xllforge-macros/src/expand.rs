@@ -17,6 +17,14 @@ struct Param {
 }
 
 pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
+    expand_with(options, item, cfg!(feature = "async"))
+}
+
+fn expand_with(
+    options: TokenStream,
+    item: TokenStream,
+    async_enabled: bool,
+) -> Result<TokenStream> {
     let options = Options::parse(options)?;
     let function: ItemFn = syn::parse2(item.clone()).map_err(|e| {
         Error::new(
@@ -24,7 +32,7 @@ pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
             format!("#[xl_fn] needs a function with a body: {e}"),
         )
     })?;
-    let (params, ret) = signature(&function.sig)?;
+    let (mut params, ret) = signature(&function.sig)?;
     let name = &function.sig.ident;
 
     let (worksheet_name, name_span) = match &options.name {
@@ -49,12 +57,35 @@ pub fn expand(options: TokenStream, item: TokenStream) -> Result<TokenStream> {
         ));
     }
 
-    let abi = match options.broadcast {
-        Some(span) => {
-            check_broadcast(&params, &ret, span)?;
-            Abi::Broadcast
+    let abi = match (options.is_async, options.broadcast) {
+        (Some(span), _) if !async_enabled => {
+            return Err(Error::new(
+                span,
+                "asynchronous functions need the feature `async` of the crate `xllforge`: \
+                 xllforge = { ..., features = [\"async\"] }",
+            ));
         }
-        None => Abi::of(&params, &ret),
+        (Some(_), Some(span)) => {
+            return Err(Error::new(span, "`broadcast` does not work with `async`"));
+        }
+        (Some(_), None) => Abi::Async {
+            token: take_token(&mut params)?,
+        },
+        (None, broadcast) => {
+            if let Some(token) = params.iter().find(|p| is_type(&p.ty, "CancelToken")) {
+                return Err(Error::new(
+                    token.ty.span(),
+                    "only functions with `#[xl_fn(async)]` get a `CancelToken`",
+                ));
+            }
+            match broadcast {
+                Some(span) => {
+                    check_broadcast(&params, &ret, span)?;
+                    Abi::Broadcast
+                }
+                None => Abi::of(&params, &ret),
+            }
+        }
     };
     let type_text = type_text(&abi, params.len(), &options);
     check_type_text(&type_text, &params)?;
@@ -111,6 +142,11 @@ enum Abi {
     Oper,
     /// Like `Oper`, applied to every cell.
     Broadcast,
+    /// Arguments like `Oper`, then the handle. The result is delivered later.
+    Async {
+        /// Position of the `CancelToken` among the parameters of the function.
+        token: Option<usize>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -123,7 +159,7 @@ impl Fast {
     fn of(ty: &Type) -> Option<Self> {
         if is_path(ty, "f64") {
             Some(Self::Number)
-        } else if is_matrix(ty) {
+        } else if is_type(ty, "XlMatrix") {
             Some(Self::Matrix)
         } else {
             None
@@ -220,6 +256,33 @@ fn thunk(
                 }
             }
         }
+        Abi::Async { token } => {
+            let types = params.iter().map(|p| &p.ty);
+            // Without `mut` or a name of the user, so nothing can clash.
+            let mut call: Vec<_> = args.iter().map(|arg| quote!(#arg)).collect();
+            if let Some(token) = token {
+                call.insert(*token, quote!(__xl_cancel));
+            }
+            quote! {
+                #unsafety fn #procedure(
+                    #(#args: ::xllforge::LPXLOPER12,)*
+                    __xl_handle: ::xllforge::LPXLOPER12
+                ) {
+                    #function
+                    let __xl_convert = || {
+                        #(
+                            // SAFETY: Excel keeps its arguments valid during the call.
+                            let #args = unsafe { __XL_FUNCTION.arg::<#types>(#args, #arg_names) }?;
+                        )*
+                        ::core::result::Result::Ok(
+                            move |__xl_cancel: ::xllforge::CancelToken| #name(#(#call),*)
+                        )
+                    };
+                    // SAFETY: the handle is the argument of type `X`.
+                    unsafe { __XL_FUNCTION.start::<#ret, _>(__xl_handle, __xl_convert) }
+                }
+            }
+        }
         Abi::Oper => {
             let types = params.iter().map(|p| &p.ty);
             let unsafety = (!params.is_empty()).then_some(unsafety);
@@ -236,6 +299,22 @@ fn thunk(
                 }
             }
         }
+    }
+}
+
+/// Removes the `CancelToken`, which does not come from Excel, and returns its position.
+fn take_token(params: &mut Vec<Param>) -> Result<Option<usize>> {
+    let is_token = |p: &Param| is_type(&p.ty, "CancelToken");
+    let Some(position) = params.iter().position(is_token) else {
+        return Ok(None);
+    };
+    params.remove(position);
+    match params.iter().find(|p| is_token(p)) {
+        Some(second) => Err(Error::new(
+            second.ty.span(),
+            "a function can have only one `CancelToken`",
+        )),
+        None => Ok(Some(position)),
     }
 }
 
@@ -268,8 +347,10 @@ fn type_text(abi: &Abi, params: usize, options: &Options) -> String {
             .map(|p| p.code())
             .collect(),
         Abi::Oper | Abi::Broadcast => "Q".repeat(params + 1),
+        Abi::Async { .. } => format!(">{}X", "Q".repeat(params)),
     };
-    if options.thread_safe {
+    // Reading the arguments and queueing the call is always thread-safe.
+    if options.thread_safe || matches!(abi, Abi::Async { .. }) {
         text.push('$');
     }
     if options.volatile {
@@ -284,7 +365,7 @@ fn check_type_text(text: &str, params: &[Param]) -> Result<()> {
         return Ok(());
     }
     // Drop codes from the end; only `K%` has two characters.
-    let codes = text.trim_end_matches(['$', '!']);
+    let codes = text.trim_end_matches(['$', '!', 'X']);
     let mut excess = text.len() - MAX_TEXT;
     let mut fitting = params.len();
     for code in codes.split_inclusive(|c| c != 'K').rev() {
@@ -345,7 +426,11 @@ fn arg_help(options: &Options, params: &[Param]) -> Result<Vec<String>> {
 fn signature(sig: &Signature) -> Result<(Vec<Param>, Type)> {
     let error = |span, message: &str| Err(Error::new(span, message));
     if let Some(token) = &sig.asyncness {
-        return error(token.span(), "worksheet functions cannot be async");
+        return error(
+            token.span(),
+            "worksheet functions cannot be async; write an ordinary function that may block, \
+             with `#[xl_fn(async)]`",
+        );
     }
     if let Some(token) = &sig.unsafety {
         return error(token.span(), "worksheet functions must be safe");
@@ -429,16 +514,16 @@ fn is_path(ty: &Type, name: &str) -> bool {
     matches!(ungroup(ty), Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident(name))
 }
 
-/// `XlMatrix`, alone or as `xllforge::XlMatrix`. If it is another type of that
-/// name, the thunk does not compile.
-fn is_matrix(ty: &Type) -> bool {
+/// A type of this crate, such as `XlMatrix`, alone or as `xllforge::XlMatrix`. If it is
+/// another type of that name, the thunk does not compile.
+fn is_type(ty: &Type, name: &str) -> bool {
     let Type::Path(ty) = ungroup(ty) else {
         return false;
     };
     let mut names = ty.path.segments.iter().rev().map(|s| &s.ident);
     ty.qself.is_none()
-        && names.next().is_some_and(|name| name == "XlMatrix")
-        && names.next().is_none_or(|name| name == "xllforge")
+        && names.next().is_some_and(|last| last == name)
+        && names.next().is_none_or(|krate| krate == "xllforge")
         && names.next().is_none()
 }
 
@@ -613,6 +698,53 @@ mod tests {
         );
         let text = expanded(quote!(broadcast), item);
         assert!(text.contains("|[__xl_arg0]|f(__xl_arg0)"), "{text}");
+    }
+
+    #[test]
+    fn async_thunk() {
+        let expand = |options, item| {
+            let tokens = expand_with(options, item, true)?;
+            Ok::<_, Error>(tokens.to_string().replace(char::is_whitespace, ""))
+        };
+        let item = quote!(
+            fn f(a: f64, cancel: xllforge::CancelToken, b: String) -> f64 {
+                a
+            }
+        );
+        let text = expand(quote!(async, volatile, args(b = "B")), item.clone()).unwrap();
+        assert!(text.contains(r#".type_text(">QQX$!")"#), "{text}");
+        assert!(text.contains(r#".args("a,b")"#), "{text}");
+        assert!(
+            text.contains("f(__xl_arg0,__xl_cancel,__xl_arg1)"),
+            "{text}"
+        );
+        assert!(text.contains("arg::<String>(__xl_arg1,\"b\")"), "{text}");
+        let nothing = quote!(
+            fn f() -> f64 {
+                1.0
+            }
+        );
+        let text = expand(quote!(async, thread_safe), nothing.clone()).unwrap();
+        assert!(text.contains(r#".type_text(">X$")"#), "{text}");
+
+        let error = |options, item| expand(options, item).unwrap_err().to_string();
+        assert!(error(quote!(async, broadcast), item.clone()).contains("does not work"));
+        assert!(error(quote!(), item).contains("only functions with"));
+        let twice = quote!(
+            fn f(a: CancelToken, b: CancelToken) -> f64 {
+                1.0
+            }
+        );
+        assert!(error(quote!(async), twice).contains("only one"));
+        let off = expand_with(quote!(async), nothing, false).unwrap_err();
+        assert!(off.to_string().contains("feature `async`"));
+
+        let many = |n: usize| {
+            let params = (0..n).map(|i| format_ident!("p{i}"));
+            quote!(fn many(#(#params: f64),*) -> f64 { 0.0 })
+        };
+        assert!(expand(quote!(async), many(252)).is_ok());
+        assert!(error(quote!(async), many(253)).contains("Excel allows 252"));
     }
 
     #[test]

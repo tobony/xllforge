@@ -11,6 +11,10 @@ authors.workspace = true
 [lib]
 proc-macro = true
 
+[features]
+# Accepts `#[xl_fn(async)]`. Set by the feature of the same name in xllforge.
+async = []
+
 [dependencies]
 proc-macro2 = "1"
 quote = "1"

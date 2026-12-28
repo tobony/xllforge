@@ -1,6 +1,8 @@
 //! The few Windows functions the runtime needs besides Excel, with stand-ins that
 //! keep it testable elsewhere.
 
+#[cfg(windows)]
+use core::ffi::c_void;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
@@ -34,6 +36,12 @@ mod win {
         pub fn OpenFileMappingW(access: u32, inherit: i32, name: *const u16) -> *mut c_void;
         pub fn CloseHandle(handle: *mut c_void) -> i32;
         pub fn FileTimeToSystemTime(file: *const FileTime, system: *mut SystemTime) -> i32;
+        pub fn GetModuleHandleExW(
+            flags: u32,
+            address: *const c_void,
+            module: *mut *mut c_void,
+        ) -> i32;
+        pub fn FreeLibrary(module: *mut c_void) -> i32;
         pub fn SystemTimeToTzSpecificLocalTime(
             zone: *const c_void,
             utc: *const SystemTime,
@@ -80,6 +88,45 @@ pub fn debug_listening() -> bool {
     }
     #[cfg(not(windows))]
     false
+}
+
+/// Keeps the DLL that contains this code in memory, also after Excel has unloaded it.
+/// Threads need it, because their code would disappear. Dropping it releases nothing.
+#[derive(Debug)]
+pub struct ModuleReference {
+    #[cfg(windows)]
+    module: usize,
+}
+
+impl ModuleReference {
+    /// `None` if Windows refuses, and always outside Windows.
+    pub fn new() -> Option<Self> {
+        #[cfg(windows)]
+        {
+            const FROM_ADDRESS: u32 = 4;
+            let address = Self::new as *const c_void;
+            let mut module = core::ptr::null_mut();
+            // SAFETY: the address is in this module, and the result a live local.
+            let ok = unsafe { win::GetModuleHandleExW(FROM_ADDRESS, address, &mut module) };
+            (ok != 0).then_some(Self {
+                module: module as usize,
+            })
+        }
+        #[cfg(not(windows))]
+        None
+    }
+
+    /// # Safety
+    ///
+    /// Somebody else must keep the DLL loaded until the current call into it returns, and
+    /// no other thread may run its code any more.
+    pub unsafe fn release(self) {
+        #[cfg(windows)]
+        // SAFETY: `new` has added this reference, and the rest is up to the caller.
+        unsafe {
+            win::FreeLibrary(self.module as *mut c_void)
+        };
+    }
 }
 
 /// `YYYY-MM-DD hh:mm:ss.mmm` in the user's time zone, or in UTC outside Windows.

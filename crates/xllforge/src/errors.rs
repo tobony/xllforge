@@ -121,6 +121,23 @@ pub(crate) fn record(function: &'static str, failure: XlFailure, shape: (usize, 
     guard(|| store(function, failure, Cells::caller(&Excel), shape));
 }
 
+/// The cell for [`record_from`]. `None` also if nothing is recorded anyway.
+#[cfg(feature = "async")]
+pub(crate) fn caller() -> Option<Cells> {
+    if capacity() == 0 {
+        return None;
+    }
+    guard(|| Cells::caller(&Excel)).flatten()
+}
+
+/// Like [`record`], but on another thread than the call from Excel.
+#[cfg(feature = "async")]
+pub(crate) fn record_from(caller: Option<Cells>, function: &'static str, failure: XlFailure) {
+    if capacity() > 0 {
+        guard(|| store(function, failure, caller, (1, 1)));
+    }
+}
+
 fn store(
     function: &'static str,
     failure: XlFailure,

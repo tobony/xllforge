@@ -27,12 +27,20 @@ pub fn auto_open(specs: impl FnOnce() -> Vec<FunctionSpec>) -> i32 {
         errors::watch_panics();
         // Built first: a panic here must not lose the current registry.
         let specs = specs();
-        i32::from(with_registry(|r| r.open(&Excel, &specs)))
+        let usable = with_registry(|r| r.open(&Excel, &specs));
+        #[cfg(feature = "async")]
+        if usable && specs.iter().any(FunctionSpec::is_async) {
+            crate::asynchronous::open(&Excel);
+        }
+        i32::from(usable)
     })
     .unwrap_or(0)
 }
 
 pub fn auto_close() -> i32 {
+    // First, because its threads may still use the rest.
+    #[cfg(feature = "async")]
+    guard(crate::asynchronous::close);
     // Excel ignores the result; there is nothing useful to report.
     guard(|| with_registry(|r| r.close(&Excel)));
     guard(errors::clear);
@@ -62,6 +70,53 @@ pub unsafe fn add_in_manager_info(action: LPXLOPER12, name: &str) -> LPXLOPER12 
     })
 }
 
+/// The exported handlers of the calculation events, only with the feature `async`.
+#[cfg(feature = "async")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __async_exports {
+    () => {
+        $crate::export_fn! {
+            #[doc(hidden)]
+            fn xllforge_calculation_canceled() {
+                $crate::asynchronous::calculation_canceled()
+            }
+
+            #[doc(hidden)]
+            fn xllforge_calculation_ended() {
+                $crate::asynchronous::calculation_ended()
+            }
+        }
+    };
+}
+
+#[cfg(not(feature = "async"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __async_exports {
+    () => {};
+}
+
+#[cfg(feature = "async")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __async_configure {
+    ($workers:expr, $queue:expr) => {
+        $crate::asynchronous::configure($workers, $queue)
+    };
+}
+
+#[cfg(not(feature = "async"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __async_configure {
+    ($workers:expr, $queue:expr) => {
+        ::core::compile_error!(
+            "`async_workers` and `async_queue` need the feature `async` of the crate xllforge"
+        )
+    };
+}
+
 /// Generates the entry points Excel looks for in an XLL. Use once per add-in.
 ///
 /// `functions` lists either the paths of `#[xl_fn]` functions or, for functions
@@ -83,12 +138,17 @@ pub unsafe fn add_in_manager_info(action: LPXLOPER12, name: &str) -> LPXLOPER12 
 /// # fn main() {}
 /// ```
 ///
-/// Two options may follow, in this order:
+/// An entry can have a `#[cfg(...)]` attribute.
+///
+/// Options may follow, in this order:
 ///
 /// - `diagnostics: "MY"` adds the worksheet functions `MY.LASTERROR` and `MY.ERRORS`,
 ///   which show the [error log](crate::errors). Without it there are no such functions.
 /// - `error_log: 5000` sets how many failures the log keeps, 1000 by default. 0 turns
 ///   recording off.
+/// - `async_workers: 16` and `async_queue: 100_000` set the number of threads for
+///   asynchronous functions, up to 256, and of the calls that can wait for one. Both need the
+///   feature `async`.
 ///
 /// ```
 /// # use xllforge::FunctionSpec;
@@ -126,35 +186,62 @@ macro_rules! addin {
             }
         }
     };
+    (@some) => { ::core::option::Option::None };
+    (@some $value:expr) => { ::core::option::Option::Some($value) };
+    (@async_options ;) => {};
+    (@async_options $($workers:expr)?; $($queue:expr)?) => {
+        $crate::__async_configure!(
+            $crate::addin!(@some $($workers)?),
+            $crate::addin!(@some $($queue)?)
+        );
+    };
     (
         name: $name:expr,
-        functions: [$($($function:ident)::+),* $(,)?]
+        functions: [$($(#[$attr:meta])* $($function:ident)::+),* $(,)?]
         $(, $($option:tt)*)?
     ) => {
         $crate::addin! {
-            name: $name,
-            functions: [$(<$($function)::+ as $crate::XlFunction>::spec()),*],
-            $($($option)*)?
+            @entry name: $name,
+            specs {
+                $($(#[$attr])* specs.push(<$($function)::+ as $crate::XlFunction>::spec());)*
+            }
+            $(, $($option)*)?
         }
     };
     (
         name: $name:expr,
         functions: [$($function:expr),* $(,)?]
+        $(, $($option:tt)*)?
+    ) => {
+        $crate::addin! {
+            @entry name: $name,
+            specs { $(specs.push($function);)* }
+            $(, $($option)*)?
+        }
+    };
+    (
+        @entry name: $name:expr,
+        $specs:ident { $($push:tt)* }
         $(, diagnostics: $prefix:expr)?
         $(, error_log: $capacity:expr)?
+        $(, async_workers: $workers:expr)?
+        $(, async_queue: $queue:expr)?
         $(,)?
     ) => {
         $($crate::addin! { @diagnostics $prefix })?
+        $crate::__async_exports!();
 
         $crate::export_fn! {
             #[allow(non_snake_case)]
             fn xlAutoOpen() -> i32 {
                 $($crate::errors::set_capacity($capacity);)?
+                $crate::addin!(@async_options $($workers)?; $($queue)?);
                 $crate::addin::auto_open(|| {
-                    ::std::vec![$($function),*]
-                        .into_iter()
-                        $(.chain($crate::diagnostics::specs($prefix, $name)))?
-                        .collect()
+                    #[allow(unused_mut)]
+                    let mut $specs = ::std::vec::Vec::<$crate::FunctionSpec>::new();
+                    $($push)*
+                    $($specs.extend($crate::diagnostics::specs($prefix, $name));)?
+                    $specs
                 })
             }
 

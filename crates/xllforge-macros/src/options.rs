@@ -19,6 +19,8 @@ pub struct Options {
     pub volatile: bool,
     /// Where `broadcast` was given.
     pub broadcast: Option<Span>,
+    /// Where `async` was given.
+    pub is_async: Option<Span>,
     pub args: Vec<(Ident, LitStr)>,
 }
 
@@ -41,6 +43,7 @@ impl Options {
                 "thread_safe" => options.thread_safe = true,
                 "volatile" => options.volatile = true,
                 "broadcast" => options.broadcast = Some(key.span()),
+                "async" => options.is_async = Some(key.span()),
                 "args" => meta.parse_nested_meta(|arg| {
                     let Some(name) = arg.path.get_ident().cloned() else {
                         return Err(arg.error("expected a parameter name"));
@@ -54,7 +57,7 @@ impl Options {
                 _ => {
                     return Err(meta.error(
                         "unknown option; expected `name`, `export`, `category`, `help`, \
-                         `thread_safe`, `volatile`, `broadcast` or `args(...)`",
+                         `thread_safe`, `volatile`, `broadcast`, `async` or `args(...)`",
                     ))
                 }
             }
@@ -160,7 +163,7 @@ mod tests {
     fn all_options() {
         let options = Options::parse(quote! {
             name = "XF.ADD", category = "Math", help = "Adds", thread_safe, volatile, broadcast,
-            args(a = "first", type = "second"), export = "my_add",
+            async, args(a = "first", type = "second"), export = "my_add",
         })
         .unwrap();
         assert_eq!(options.name.unwrap().value(), "XF.ADD");
@@ -168,12 +171,13 @@ mod tests {
         assert_eq!(options.help.unwrap().value(), "Adds");
         assert_eq!(options.export.unwrap().value(), "my_add");
         assert!(options.thread_safe && options.volatile && options.broadcast.is_some());
+        assert!(options.is_async.is_some());
         assert_eq!(options.args[1].0, "type");
         assert_eq!(options.args[1].1.value(), "second");
 
         let none = Options::parse(TokenStream::new()).unwrap();
         assert!(none.name.is_none() && !none.thread_safe && !none.volatile && none.args.is_empty());
-        assert!(none.broadcast.is_none());
+        assert!(none.broadcast.is_none() && none.is_async.is_none());
     }
 
     #[test]

@@ -14,5 +14,5 @@ mod types;
 
 pub use callback::excel12v;
 pub use constants::*;
-pub use system::{debug_listening, debug_output, format_local_time};
+pub use system::{debug_listening, debug_output, format_local_time, ModuleReference};
 pub use types::*;

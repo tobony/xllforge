@@ -34,7 +34,7 @@ pub(crate) fn guard<T>(f: impl FnOnce() -> T) -> Option<T> {
 }
 
 /// Runs `f` and gives the payload of a panic to `describe`.
-fn catch<T, P>(
+pub(crate) fn catch<T, P>(
     f: impl FnOnce() -> T,
     describe: impl FnOnce(&(dyn Any + Send)) -> P,
 ) -> Result<T, P> {
@@ -111,7 +111,7 @@ pub struct Reported(XlError);
 /// function that caused it has recorded it, or Excel shows the reason.
 #[derive(Clone, Copy, Debug)]
 pub struct Function {
-    name: &'static str,
+    pub(crate) name: &'static str,
 }
 
 impl Function {
@@ -131,7 +131,11 @@ impl Function {
     }
 
     /// Runs the function. `shown` is what the cell shows after a panic.
-    fn run<T>(self, shown: XlError, f: impl FnOnce() -> Result<T, Reported>) -> Result<T, XlError> {
+    pub(crate) fn run<T>(
+        self,
+        shown: XlError,
+        f: impl FnOnce() -> Result<T, Reported>,
+    ) -> Result<T, XlError> {
         match catch(f, errors::panic_message) {
             Ok(result) => result.map_err(|Reported(error)| error),
             Err(message) => Err(self.report(XlFailure::new(shown, message)).0),

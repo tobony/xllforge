@@ -93,6 +93,13 @@ impl FunctionSpec {
         self.modifier('!')
     }
 
+    /// Whether the type text describes an asynchronous function: no result, and a handle
+    /// among the arguments.
+    #[cfg(feature = "async")]
+    pub(crate) fn is_async(&self) -> bool {
+        self.type_text.starts_with('>') && self.type_text.contains('X')
+    }
+
     fn modifier(mut self, code: char) -> Self {
         if !self.type_text.contains(code) {
             self.type_text.to_mut().push(code);

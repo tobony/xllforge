@@ -8,6 +8,9 @@
 
 #[doc(hidden)]
 pub mod addin;
+#[cfg(feature = "async")]
+#[doc(hidden)]
+pub mod asynchronous;
 pub mod boundary;
 mod convert;
 #[doc(hidden)]
@@ -22,6 +25,8 @@ mod raw;
 mod registry;
 mod value;
 
+#[cfg(feature = "async")]
+pub use asynchronous::CancelToken;
 pub use convert::{FromXl, IntoXl};
 pub use export::exported_name;
 pub use failure::{OrXl, XlFailure};

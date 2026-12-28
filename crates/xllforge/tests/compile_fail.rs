@@ -105,6 +105,25 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "3:9",
         "at least one parameter",
     ),
+    // The feature is off in the generated crate.
+    (
+        "async_without_feature",
+        "#[xl_fn(async)]\nfn f() -> f64 { 0.0 }",
+        "3:9",
+        "need the feature `async`",
+    ),
+    (
+        "async_options_without_feature",
+        "#[xl_fn]\nfn f() -> f64 { 0.0 }\nxllforge::addin! { name: \"x\", functions: [f], async_workers: 2 }",
+        "5:1",
+        "need the feature `async`",
+    ),
+    (
+        "token_without_async",
+        "#[xl_fn]\nfn f(c: xllforge::CancelToken) -> f64 { 0.0 }",
+        "4:9",
+        "only functions with `#[xl_fn(async)]`",
+    ),
     // Reported by the compiler through the trait bounds.
     (
         "argument_type",
