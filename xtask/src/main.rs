@@ -9,7 +9,8 @@ use std::process::{Command, ExitCode};
 use cargo_xllforge::{describe, read, write, Args, Context, Project, Result, Target, COMMANDS};
 
 const MOCK_TEST: &str = "  mock-test [--release] [--target x64|x86|all]
-      Run the hello add-in in xll-mock-host (Windows only)";
+      Run the hello add-in in xll-mock-host, with and without asynchronous
+      functions (Windows only)";
 
 const HELLO: &str = "xllforge-hello";
 
@@ -63,34 +64,72 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
     }
     let project = Project::load(dir)?;
     let dll_name = project.package(Some(HELLO), dir)?.dll_name()?;
+    // The configuration that users get is built last and stays in the target directory.
+    let mut failed = 0;
+    for with_async in [false, true] {
+        failed += run_configuration(&project, &dll_name, targets, release, with_async)?;
+    }
+    match failed {
+        0 => Ok(()),
+        n => Err(format!("{n} mock-test check(s) failed")),
+    }
+}
+
+/// Returns the number of failed checks.
+fn run_configuration(
+    project: &Project,
+    dll_name: &str,
+    targets: &[Target],
+    release: bool,
+    with_async: bool,
+) -> Result<usize> {
+    let options: &[&str] = match with_async {
+        true => &[],
+        false => &["--no-default-features"],
+    };
     let mut failed = 0;
     // `build` describes all targets with the build that this program can load.
     let described = match describe::loadable() {
         None => None,
         Some(native) => {
             project.require_target(native)?;
-            let dir = project.cargo_build(&[HELLO], native, release)?;
-            Some(describe::functions(&dir.join(&dll_name))?)
+            let dir = project.cargo_build(&[HELLO], options, native, release)?;
+            Some(describe::functions(&dir.join(dll_name))?)
         }
     };
     for target in targets {
         project.require_target(*target)?;
-        let dir = project.cargo_build(&[HELLO, "xll-mock-host"], *target, release)?;
+        let dir = project.cargo_build(&[HELLO, "xll-mock-host"], options, *target, release)?;
         // Kept out of dist/ so that a debug build never replaces a release build.
         let xll = dir.join(format!("{HELLO}.xll"));
-        write(&xll, &read(&dir.join(&dll_name))?)?;
-        let output = Command::new(dir.join("xll-mock-host.exe"))
-            .arg(&xll)
-            .args(mock_test::arguments())
-            .output()
-            .map_err(|e| format!("cannot run xll-mock-host: {e}"))?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut checks = mock_test::check(&stdout);
-        checks.push(mock_test::Check {
-            name: "exit status".into(),
-            want: "exit code: 0".into(),
-            got: output.status.to_string(),
-        });
+        write(&xll, &read(&dir.join(dll_name))?)?;
+        let run = |arguments: &[&str]| {
+            let output = Command::new(dir.join("xll-mock-host.exe"))
+                .arg(&xll)
+                .args(arguments)
+                .output()
+                .map_err(|e| format!("cannot run xll-mock-host: {e}"))?;
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let exit = mock_test::Check {
+                name: "exit status".into(),
+                want: "exit code: 0".into(),
+                got: output.status.to_string(),
+            };
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            Ok::<_, String>((stdout, stderr, exit))
+        };
+        let (stdout, stderr, exit) = run(&mock_test::arguments())?;
+        let mut checks = mock_test::check(&stdout, with_async);
+        checks.push(exit);
+        let mut all_output = format!("--- stdout\n{stdout}\n--- stderr\n{stderr}");
+        for scenario in mock_test::SCENARIOS.iter().filter(|_| with_async) {
+            let start = std::time::Instant::now();
+            let (stdout, stderr, mut exit) = run(scenario.arguments)?;
+            checks.push(scenario.check(&stdout, start.elapsed()));
+            exit.name = format!("{}: exit status", scenario.name);
+            checks.push(exit);
+            all_output += &format!("--- {}\n{stdout}\n{stderr}", scenario.name);
+        }
 
         if let Some(described) = &described {
             checks.push(mock_test::Check {
@@ -100,7 +139,8 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
             });
         }
 
-        println!("\nmock-test {}", target.triple());
+        let configuration = if with_async { "async" } else { "no async" };
+        println!("\nmock-test {} ({configuration})", target.triple());
         for check in &checks {
             let verdict = if check.passed() { "PASS" } else { "FAIL" };
             println!("  {verdict}  {}", check.name);
@@ -110,13 +150,9 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
         }
         let failures = checks.iter().filter(|c| !c.passed()).count();
         if failures > 0 {
-            println!("--- stdout\n{stdout}");
-            println!("--- stderr\n{}", String::from_utf8_lossy(&output.stderr));
+            println!("{all_output}");
         }
         failed += failures;
     }
-    match failed {
-        0 => Ok(()),
-        n => Err(format!("{n} mock-test check(s) failed")),
-    }
+    Ok(failed)
 }

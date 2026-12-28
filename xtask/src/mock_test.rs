@@ -49,6 +49,116 @@ const REGISTRATIONS: &[(&str, &str)] = &[
     ("XF.ERRORS", r#"{"event":"register","procedure":"xllforge_errors","type_text":"QQ!","function":"XF.ERRORS","args":"[count]","category":"xllforge hello","help":"Lists the latest errors of this add-in: time, function, cell, error, message","arg_help":["Number of rows, 20 if omitted  "]}"#),
 ];
 
+/// Only in the build with asynchronous functions.
+#[rustfmt::skip]
+const ASYNC_LINES: &[&str] = &[
+    r#"{"event":"register","procedure":"xf_slowadd","type_text":">QQQX$","function":"XF.SLOWADD","args":"a,b,milliseconds","category":"xllforge","help":"Adds two numbers after a while, without blocking Excel","arg_help":["","","Time to wait, 0 to 60000  "]}"#,
+    r#"{"event":"register_event","procedure":"xllforge_calculation_canceled","number":2}"#,
+    r#"{"event":"register_event","procedure":"xllforge_calculation_ended","number":1}"#,
+];
+
+/// A run of the host with asynchronous calls. Results come in any order, so the events
+/// are compared after sorting. Those for loading and registration are left out.
+pub struct Scenario {
+    pub name: &'static str,
+    pub arguments: &'static [&'static str],
+    events: &'static [&'static str],
+}
+
+const PENDING: &str = r#"{"event":"call","function":"XF.SLOWADD","result":{"pending":true}}"#;
+const CLOSED: &str = r#"{"event":"close","result":1}"#;
+const UNLOADED: &str = r#"{"event":"unload","loaded":false}"#;
+const NO_LEAKS: &str = r#"{"event":"leaks","count":0,"registered":0}"#;
+
+/// None of them may take longer. The canceled calls would take a minute.
+const SCENARIO_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[rustfmt::skip]
+pub const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "async results",
+        arguments: &[
+            "--call", "XF.SLOWADD", "2", "3", "50",
+            "--call", "XF.ADD", "1", "1",
+            "--call", "XF.SLOWADD", "2", "3", "-1",
+            "--call", "XF.SLOWADD", "s:x", "3", "1",
+            "--call", "XF.SLOWADD", "#N/A", "3", "1",
+            "--wait",
+            "--call", "XF.LASTERROR", "ref:A3",
+            "--call", "XF.LASTERROR", "ref:A4",
+            "--close",
+        ],
+        events: &[
+            PENDING, PENDING, PENDING, PENDING,
+            r#"{"event":"call","function":"XF.ADD","result":{"num":2.0}}"#,
+            r#"{"event":"async","function":"XF.SLOWADD","cell":"A1","result":{"num":5.0}}"#,
+            r##"{"event":"async","function":"XF.SLOWADD","cell":"A3","result":{"err":"#NUM!"}}"##,
+            r##"{"event":"async","function":"XF.SLOWADD","cell":"A4","result":{"err":"#VALUE!"}}"##,
+            r##"{"event":"async","function":"XF.SLOWADD","cell":"A5","result":{"err":"#N/A"}}"##,
+            r#"{"event":"call","function":"XF.LASTERROR","result":{"str":"XF.SLOWADD, [Mock]Sheet1!A3: cannot wait -1 ms, only 0 to 60000"}}"#,
+            r#"{"event":"call","function":"XF.LASTERROR","result":{"str":"XF.SLOWADD, [Mock]Sheet1!A4: argument a: cannot use the text \"x\""}}"#,
+            CLOSED, UNLOADED, NO_LEAKS,
+        ],
+    },
+    Scenario {
+        name: "async stress",
+        arguments: &["--stress", "8", "20000", "XF.SLOWADD", "2", "3", "0", "--stress", "8", "500", "XF.SLOWADD", "1", "2", "10", "--close"],
+        events: &[
+            r#"{"event":"stress","function":"XF.SLOWADD","results":[{"count":20000,"result":{"num":5.0}}]}"#,
+            r#"{"event":"stress","function":"XF.SLOWADD","results":[{"count":500,"result":{"num":3.0}}]}"#,
+            CLOSED, UNLOADED, NO_LEAKS,
+        ],
+    },
+    Scenario {
+        name: "async cancel",
+        arguments: &[
+            "--call", "XF.SLOWADD", "1", "1", "60000", "--call", "XF.SLOWADD", "1", "1", "60000", "--cancel", "--wait",
+            "--call", "XF.SLOWADD", "2", "3", "1", "--wait", "--close",
+        ],
+        events: &[
+            PENDING, PENDING, PENDING,
+            r#"{"event":"cancel"}"#,
+            r##"{"event":"ignored","function":"XF.SLOWADD","cell":"A1","result":{"err":"#N/A"}}"##,
+            r##"{"event":"ignored","function":"XF.SLOWADD","cell":"A2","result":{"err":"#N/A"}}"##,
+            r#"{"event":"async","function":"XF.SLOWADD","cell":"A3","result":{"num":5.0}}"#,
+            CLOSED, UNLOADED, NO_LEAKS,
+        ],
+    },
+    Scenario {
+        name: "async unload while pending",
+        arguments: &["--call", "XF.SLOWADD", "1", "1", "60000", "--call", "XF.SLOWADD", "1", "1", "60000", "--close"],
+        events: &[
+            PENDING, PENDING,
+            r##"{"event":"async","function":"XF.SLOWADD","cell":"A1","result":{"err":"#N/A"}}"##,
+            r##"{"event":"async","function":"XF.SLOWADD","cell":"A2","result":{"err":"#N/A"}}"##,
+            CLOSED, UNLOADED, NO_LEAKS,
+        ],
+    },
+];
+
+impl Scenario {
+    pub fn check(&self, output: &str, time: std::time::Duration) -> Check {
+        let ignored = ["open", "register", "register_event", "unregister", "free"];
+        let is_ignored = |line: &str| {
+            let starts = |name| line.starts_with(&format!("{{\"event\":\"{name}\""));
+            ignored.into_iter().any(starts)
+        };
+        let lines = output.lines().map(str::trim);
+        let mut got: Vec<&str> = lines.filter(|l| !l.is_empty() && !is_ignored(l)).collect();
+        if time > SCENARIO_LIMIT {
+            got.push("(it took too long)");
+        }
+        let mut want = self.events.to_vec();
+        got.sort_unstable();
+        want.sort_unstable();
+        Check {
+            name: self.name.into(),
+            want: want.join("\n             "),
+            got: got.join("\n             "),
+        }
+    }
+}
+
 /// Arguments for xll-mock-host after the XLL path.
 pub fn arguments() -> Vec<&'static str> {
     let mut args = Vec::new();
@@ -101,7 +211,7 @@ fn hide_variable(line: &str) -> String {
 
 /// Compares the output of the mock host with the expectations. The host writes
 /// one canonical form, so comparing the text compares the JSON.
-pub fn check(output: &str) -> Vec<Check> {
+pub fn check(output: &str, with_async: bool) -> Vec<Check> {
     let lines: Vec<&str> = output.lines().map(str::trim).collect();
     let event = |name: &str| format!("{{\"event\":\"{name}\"");
     let find = |name: &str| {
@@ -125,6 +235,14 @@ pub fn check(output: &str) -> Vec<Check> {
             false => find("register"),
         };
         add(&format!("register {function}"), want, got);
+    }
+    for (i, line) in ASYNC_LINES.iter().enumerate() {
+        let name = format!("asynchronous registration {}", i + 1);
+        add(
+            &name,
+            &with_async.to_string(),
+            lines.contains(line).to_string(),
+        );
     }
     // Calls that failed inside the host leave an error event instead, so
     // results are matched by position among both kinds.
@@ -167,6 +285,9 @@ mod tests {
 
     fn good_output() -> String {
         let mut out = String::new();
+        for line in ASYNC_LINES {
+            out += &format!("{line}\r\n");
+        }
         for (_, line) in REGISTRATIONS {
             out += &format!("{line}\r\n");
         }
@@ -183,13 +304,27 @@ mod tests {
     }
 
     fn failures(output: &str) -> Vec<String> {
-        let failed = check(output).into_iter().filter(|c| !c.passed());
+        let failed = check(output, true).into_iter().filter(|c| !c.passed());
         failed.map(|c| c.name).collect()
     }
 
     #[test]
     fn accepts_the_expected_output() {
         assert_eq!(failures(&good_output()), [""; 0]);
+    }
+
+    #[test]
+    fn scenarios_compare_events_in_any_order() {
+        let scenario = &SCENARIOS[1];
+        let mut lines = vec![r#"{"event":"open","result":1}"#];
+        lines.extend(scenario.events.iter().rev());
+        let short = std::time::Duration::from_secs(1);
+        assert!(scenario.check(&lines.join("\r\n"), short).passed());
+        assert!(!scenario
+            .check(&lines.join("\n"), SCENARIO_LIMIT * 2)
+            .passed());
+        lines.pop();
+        assert!(!scenario.check(&lines.join("\n"), short).passed());
     }
 
     #[test]

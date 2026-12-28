@@ -356,7 +356,7 @@ fn build(
     }
     for target in targets {
         let dll = project
-            .cargo_build(&[name], *target, release)?
+            .cargo_build(&[name], &[], *target, release)?
             .join(&dll_name);
         let xll = project
             .dist()
@@ -398,7 +398,7 @@ fn write_intellisense(
         println!("Building for {} to read the descriptions", native.triple());
         project.require_target(native)?;
         project
-            .cargo_build(&[name], native, release)?
+            .cargo_build(&[name], &[], native, release)?
             .join(package.dll_name()?)
     };
     let functions = describe::functions(&xll)?;

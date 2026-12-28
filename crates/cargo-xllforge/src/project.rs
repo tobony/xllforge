@@ -124,8 +124,15 @@ impl Project {
         }
     }
 
-    /// Builds packages for one target and returns the artifact directory.
-    pub fn cargo_build(&self, packages: &[&str], target: Target, release: bool) -> Result<PathBuf> {
+    /// Builds packages for one target and returns the artifact directory. `options` go to
+    /// cargo, for example to choose features.
+    pub fn cargo_build(
+        &self,
+        packages: &[&str],
+        options: &[&str],
+        target: Target,
+        release: bool,
+    ) -> Result<PathBuf> {
         let mut command = Command::new(cargo());
         command
             .current_dir(&self.root)
@@ -137,6 +144,7 @@ impl Project {
         if release {
             command.arg("--release");
         }
+        command.args(options);
         let status = command
             .status()
             .map_err(|e| format!("cannot run cargo: {e}"))?;

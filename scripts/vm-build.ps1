@@ -87,7 +87,7 @@ try {
             $xml.Load($file)
             $count = $xml.GetElementsByTagName('Function', 'http://schemas.excel-dna.net/intellisense/1.0').Count
             Write-Host "${arch}: $count functions described"
-            if ($count -ne 13) { throw "expected 13 functions in $file" }
+            if ($count -ne 14) { throw "expected 14 functions in $file" }
         }
         cargo xtask describe --format markdown -o target\xllforge-hello.md
     }

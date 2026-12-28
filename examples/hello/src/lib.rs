@@ -137,10 +137,40 @@ fn ratio(a: f64, b: f64) -> Result<f64, XlFailure> {
     safediv(a, b)
 }
 
+// Runs on a thread of the add-in, so that Excel can calculate other cells meanwhile and
+// react to the keyboard. A real function would wait for a server or a database.
+#[cfg(feature = "async")]
+#[xl_fn(
+    name = "XF.SLOWADD",
+    category = "xllforge",
+    help = "Adds two numbers after a while, without blocking Excel",
+    async,
+    args(milliseconds = "Time to wait, 0 to 60000")
+)]
+fn slow_add(
+    a: f64,
+    b: f64,
+    milliseconds: f64,
+    cancel: xllforge::CancelToken,
+) -> Result<f64, XlFailure> {
+    if !(0.0..=60_000.0).contains(&milliseconds) {
+        let message = format!("cannot wait {milliseconds} ms, only 0 to 60000");
+        return Err(XlFailure::new(XlError::Num, message));
+    }
+    let time = std::time::Duration::from_millis(milliseconds as u64);
+    if cancel.wait(time) {
+        // Excel ignores the result of a canceled calculation and calls again later.
+        return Err(XlError::NA.into());
+    }
+    Ok(a + b)
+}
+
 xllforge::addin! {
     name: "xllforge hello",
     functions: [
         add, hello, safediv, sum, seq, default, panic_demo, msum, scale, ratio, head,
+        #[cfg(feature = "async")]
+        slow_add,
     ],
     // Adds XF.LASTERROR and XF.ERRORS.
     diagnostics: "XF",
@@ -210,5 +240,17 @@ mod tests {
                     .arg_help("Pressure in MPa, 0 to 100"),
             ]
         );
+    }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn slow_add_waits_and_can_be_canceled() {
+        use xllforge::CancelToken;
+        let types = <slow_add as XlFunction>::spec().type_text(">QQQX$");
+        assert_eq!(<slow_add as XlFunction>::spec(), types);
+        assert_eq!(slow_add(2.0, 3.0, 1.0, CancelToken::default()), Ok(5.0));
+        let canceled = slow_add(2.0, 3.0, 60_000.0, CancelToken::canceled());
+        assert_eq!(canceled, Err(XlError::NA.into()));
+        assert!(slow_add(2.0, 3.0, -1.0, CancelToken::default()).is_err());
     }
 }
