@@ -23,6 +23,7 @@ Early development; nothing is released yet.
 | `#[xl_fn]` macro | Done |
 | Error messages, `LASTERROR` and `ERRORS` | Tested in 64-bit Excel; x86 with the mock host |
 | `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
+| Installer in release zips | Tested with 64-bit Excel 2021, started normally |
 | Packaging and signing | Work with a self-signed test certificate; no trusted certificate yet |
 | GitHub release workflow | Written, not yet run |
 
@@ -96,8 +97,8 @@ You need the same tools as above, but no checkout of this repository.
    `dist\win-x86\myaddin.xll` for 32-bit Excel. Add `--target x64` to build only
    the first.
 
-4. Load the `.xll` in Excel (File > Options > Add-ins > Excel Add-ins > Go >
-   Browse) and use the functions:
+4. Close Excel and run `cargo xllforge install`. Excel then loads the add-in at every
+   start (`cargo xllforge uninstall` undoes this). Use the functions:
 
    ```text
    =MY.AREA(2)       12.56637
@@ -106,7 +107,8 @@ You need the same tools as above, but no checkout of this repository.
    ```
 
 The name, version, authors and description in `Cargo.toml` appear in the file
-properties of the `.xll`. `cargo xllforge package` makes zip files for distribution.
+properties of the `.xll`. `cargo xllforge package` makes zip files for distribution. Users extract one and
+double-click `install.cmd`; see [docs/INSTALL.md](docs/INSTALL.md).
 All commands and the version information are described in [docs/TOOL.md](docs/TOOL.md).
 
 xllforge is pre-1.0. Add `rev = "<commit>"` to both xllforge dependencies in
@@ -148,12 +150,13 @@ Notes:
 - A panic never crosses into Excel. It surfaces as `#VALUE!` (or `#NUM!` on
   the fast path), and the message is in the error log.
 - Excel blocks `.xll` files that carry the internet zone mark (downloaded or
-  received by mail or chat). See [docs/RELEASING.md](docs/RELEASING.md).
+  received by mail or chat). See [docs/INSTALL.md](docs/INSTALL.md#blocked-files).
 - All `#[xl_fn]` options are in [docs/MACRO.md](docs/MACRO.md).
 
 ## Documentation
 
 - [The `cargo xllforge` tool](docs/TOOL.md)
+- [Installing an add-in](docs/INSTALL.md)
 - [Error details](docs/ERRORS.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)

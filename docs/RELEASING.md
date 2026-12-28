@@ -14,7 +14,8 @@ cargo xtask package
 This builds both targets in release mode, checks the exports and writes to `dist/`:
 
 - `win-x64/xllforge-hello.xll` and `win-x86/xllforge-hello.xll`
-- `xllforge-hello-<version>-win-x64.zip` and `...-win-x86.zip`, with the licences
+- `xllforge-hello-<version>-win-x64.zip` and `...-win-x86.zip`, with the licences and
+  an [installer](INSTALL.md) for the users
 - `SHA256SUMS` for the four files above
 
 Use `-p <package>` for another add-in in the workspace.
@@ -43,6 +44,9 @@ certificate expires. It then verifies each file. It takes the newest signtool.ex
 the Windows SDK; set `SIGNTOOL` to use another. The timestamp server is DigiCert's
 unless you pass `--timestamp-url`.
 
+`sign` does not sign the install scripts. They run without a signature, unless a policy of
+the user's organisation demands one.
+
 ## Why Excel blocks downloaded XLLs
 
 An XLL is native code with the full rights of the user, so Excel blocks XLLs from
@@ -52,18 +56,11 @@ with their origin (the "mark of the web"), and Excel checks that mark.
 **Signing alone does not lift the block.** It shows who published the file and lets
 users or administrators trust that publisher.
 
-What users can do, after checking that the file is genuine:
+What users can do is described in [INSTALL.md](INSTALL.md#blocked-files). Point to it from
+your download page, and tell users to unblock the zip *before* extracting it. A signed
+add-in also loads if the user has added you as a
+[trusted publisher](https://support.microsoft.com/en-us/topic/87b3d5a3-b68c-4023-87c4-7cc78a44d7ed).
 
-- **One file:** right-click it, choose Properties, tick Unblock on the General tab. Or
-  run `Unblock-File .\xllforge-hello.xll`. Unblock the zip *before* extracting it, or
-  the extracted files may be marked too.
-- **A publisher:** unblock the first file as above, then add the publisher as a
-  [trusted publisher](https://support.microsoft.com/en-us/topic/87b3d5a3-b68c-4023-87c4-7cc78a44d7ed).
-  Later add-ins signed with the same certificate then load. This needs a signed XLL.
-- **A folder:** File > Options > Trust Center > Trust Center Settings > Trusted
-  Locations. Every file in that folder is trusted, so keep it narrow.
-
-Organisations can manage these settings by policy, which may override the user's.
 Source: [Excel is blocking untrusted XLL add-ins by default](https://support.microsoft.com/en-us/topic/excel-is-blocking-untrusted-xll-add-ins-by-default-1e3752e2-1177-4444-a807-7b700266a6fb).
 
 ## Self-signed certificate, for local testing only
@@ -86,7 +83,8 @@ Remove-Item "Cert:\CurrentUser\Root\$($cert.Thumbprint)", "Cert:\CurrentUser\My\
 
 ## Publish
 
-1. Run [all test layers](TESTING.md), including real Excel in both bitnesses.
+1. Run [all test layers](TESTING.md), including real Excel in both bitnesses and the
+   installer check.
 2. Set `version` in the root `Cargo.toml` and commit, including `Cargo.lock`.
 3. Push a tag `v<version>`. The release workflow fails if it does not match.
 

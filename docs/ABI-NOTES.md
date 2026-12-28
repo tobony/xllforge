@@ -160,3 +160,25 @@ Environment: Windows 11 VM, rustc 1.101.0, Visual Studio Build Tools 2022
 Not measured: 32-bit Excel. The x86 build is verified only with the mock
 host, which exercises the stdcall thunks, the export table and memory
 ownership, but is not Excel.
+
+## Add-ins loaded at startup
+
+Measured with 64-bit Excel 16.0.20326 on Windows 11 with
+`tests/excel-probe/startup.ps1` and `blocked.ps1`. The key is
+`HKCU\Software\Microsoft\Office\16.0\Excel`.
+
+- After ticking an XLL in the Add-ins dialog, Excel writes `Options\OPEN` =
+  `/R "C:\full path\file.xll"` (`REG_SZ`) when it exits, not before.
+- After unticking, the value is gone and `Add-in Manager` has a value whose name is the
+  full path and whose data is empty.
+- `"path"` without `/R` loads as well.
+- With `OPEN1` but no `OPEN`, or `OPEN2` alone, the add-in is listed as installed but
+  **not loaded**. Excel renumbers the list when it exits, so the next start works.
+- If the same path is listed twice, Excel leaves only `OPEN1` when it exits. The add-in
+  is then not loaded at the next start.
+- An entry whose file is missing gives a message box before the first workbook opens.
+- Entries added or removed by another program while Excel is running survive its exit if the
+  user did not change add-ins in that session. Do not rely on it.
+- A file with the mark of the web is skipped at startup without a message, and its
+  entry stays. Opened as a file, it gives the "Microsoft Excel Security Notice".
+- Excel started through COM automation loads none of these add-ins.

@@ -1,7 +1,7 @@
 # The `cargo xllforge` tool
 
-Creates, builds, checks, packages and signs add-ins in any cargo project. Building and
-signing need Windows; `new` and `exports` work everywhere.
+Creates, builds, checks, packages, installs and signs add-ins in any cargo project.
+Building, installing and signing need Windows; `new` and `exports` work everywhere.
 
 ```text
 cargo install --git https://github.com/tobony/xllforge cargo-xllforge
@@ -59,7 +59,20 @@ cargo xllforge package [--no-build] [-p <package>]
 Builds both targets in release mode, checks the exports and writes one zip per target
 and `SHA256SUMS` to `dist/`. The zips contain the files `LICENSE`, `LICENSE.md`,
 `LICENSE.txt`, `LICENSE-MIT`, `LICENSE-APACHE` and `NOTICE` that exist in the package
-directory or the workspace root. `--no-build` uses the XLLs already in `dist/`.
+directory or the workspace root, and an installer for users without cargo: `install.cmd`,
+`uninstall.cmd`, their PowerShell scripts and `README.txt`. See [INSTALL.md](INSTALL.md).
+`--no-build` uses the XLLs already in `dist/`.
+
+## install, uninstall
+
+```text
+cargo xllforge install [-p <package>]
+cargo xllforge uninstall [-p <package>]
+```
+
+`install` copies the XLL in `dist/` that matches Excel to `%APPDATA%\<package>` and makes
+Excel load it at every start, like `install.cmd` in a release. It does not build. Close
+Excel first. `uninstall` undoes it.
 
 ## sign
 

@@ -85,12 +85,33 @@ More scripts drive real Excel. They are not part of the regression run:
 |---|---|
 | `tests\excel-soak\run.ps1 -XllPath <xll>` | Recalculates matrix formulas 600 times (`-Recalculations`) and fails if Excel's memory keeps growing |
 | `tests\excel-errors\run.ps1 -XllPath <xll>` | Error log: order after edits, 20,000 failing cells on all threads, memory, renamed workbook, debug output. Close DebugView first |
+| `tests\install-e2e\run.ps1` | Install and uninstall, see below |
 | `tests\excel-perf\run.ps1` | Benchmark, see [PERF.md](PERF.md) |
 | `tests\excel-probe\fp12.ps1` | Measures how Excel treats `FP12` values, for [ABI-NOTES.md](ABI-NOTES.md). `-InvalidHeaders` crashes the Excel it started |
 | `tests\excel-probe\caller.ps1` | Measures `xlfCaller` and reference arguments, for [ABI-NOTES.md](ABI-NOTES.md) |
+| `tests\excel-probe\startup.ps1 -XllPath <xll>` | Measures how Excel stores and reads its list of add-ins |
+| `tests\excel-probe\blocked.ps1 -XllPath <xll>` | Shows how Excel treats a downloaded XLL |
 
-The benchmark and the probes need an example DLL built first; the head of each script has the command.
+The benchmark and the `fp12` and `caller` probes need an example DLL built first; the head of each script has the command.
 All scripts share `tests\excel-common.ps1`, which starts and closes Excel.
+
+## Installer
+
+On Windows, `cargo test -p cargo-xllforge` runs the real install scripts with a temporary
+`APPDATA`, a stand-in for Excel and the registry key of an Office version that does not
+exist. It needs no Excel, so it runs in CI for both bitnesses. It is skipped while Excel is running.
+
+The full check needs 64-bit Excel, closed, and takes some minutes:
+
+```powershell
+cargo xtask package
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\install-e2e\run.ps1
+```
+
+It installs from the release zips, starts `excel.exe` like a user does, attaches to that
+process and evaluates `=XF.ADD(2,3)`. It also covers upgrade, other add-ins, wrong bitness,
+running Excel, the mark of the web and the developer commands. At the end it restores
+Excel's list of add-ins and fails if anything is different.
 
 ## Everything on a Windows VM
 

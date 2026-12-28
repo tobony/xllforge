@@ -33,7 +33,8 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    `#NUM!`. Let functions attach a message, keep the last messages per add-in,
    and expose them through a generated worksheet function and
    `OutputDebugString`.
-4. **Install helper.** Loading an XLL means browsing for it in the Add-ins
+4. **Done (2026-12-29): install helper.** See [INSTALL.md](INSTALL.md); verified in 64-bit
+   Excel, the x86 package only as far as it is refused there. Original plan: Loading an XLL means browsing for it in the Add-ins
    dialog, and downloaded files are blocked. Add a small installer command
    that copies the file, clears the internet-zone mark on request, and
    registers it to load at Excel start, with a matching uninstall.

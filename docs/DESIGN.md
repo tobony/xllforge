@@ -52,7 +52,7 @@ add-in code must compile under `#![forbid(unsafe_code)]` once the macro exists.
 | `crates/xllforge` | `xllforge` | Safe values and conversions, registration table, `xlAuto*` lifecycle, return-memory ownership, panic guard. Re-exports the macro. |
 | `crates/xllforge-macros` | `xllforge-macros` | `#[xl_fn]` (phase 4). |
 | `crates/xllforge-build` | `xllforge-build` | Build-script helper: writes a `.res` file with VERSIONINFO and links it into the `cdylib`. No dependencies, no `rc.exe`. |
-| `crates/cargo-xllforge` | `cargo-xllforge` | `cargo xllforge new/build/exports/package/sign` for any add-in project. No dependencies; `src/json.rs` reads `cargo metadata`. |
+| `crates/cargo-xllforge` | `cargo-xllforge` | `cargo xllforge new/build/exports/package/install/uninstall/sign` for any add-in project. No dependencies; `src/json.rs` reads `cargo metadata`. |
 | `examples/hello` | `xllforge-hello` | Example add-in, `cdylib`. |
 | `tools/mock-host` | `xll-mock-host` | Fake Excel host exe for ABI tests without Excel. |
 | `xtask` | `xtask` | `mock-test`, plus the commands of `cargo-xllforge` with the hello add-in as the default. |
@@ -191,6 +191,21 @@ User guide: `docs/ERRORS.md`. Code: `failure.rs`, `errors.rs`, `diagnostics.rs`,
   language 0x0409 and code page 1200.
 - The build script prints no `rerun-if-changed`, so cargo reruns it when any file of
   the package changes, including `Cargo.toml`.
+
+## Installer
+
+User guide and behaviour: `docs/INSTALL.md`. Code: `crates/cargo-xllforge/templates` and
+`src/installer.rs`.
+
+- The logic exists once, in PowerShell, because users have no cargo. `cargo xllforge
+  install` writes the scripts to `dist/` and runs them.
+- Identity is the full installed path `%APPDATA%\<package>\<package>.xll`. An entry with
+  any other path belongs to somebody else and keeps its content and order.
+- Every check comes before the first change: Excel found, file present, bitness, mark of the
+  web, Excel closed. Then files, then the registry.
+- The mark of the web is only removed with `-Unblock`, and only from installed files.
+- Uninstalling deletes files by name, never a folder with content.
+- Scripts are rendered with CRLF; `.ps1` files start with a UTF-8 mark, `.cmd` files do not.
 
 ## Testing layers
 
