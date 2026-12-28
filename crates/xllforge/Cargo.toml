@@ -1,0 +1,17 @@
+[package]
+name = "xllforge"
+description = "Build native Excel XLL add-ins in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+default = ["macros"]
+macros = ["dep:xllforge-macros"]
+
+[dependencies]
+xllforge-sys = { workspace = true }
+xllforge-macros = { workspace = true, optional = true }

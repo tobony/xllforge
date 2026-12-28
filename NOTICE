@@ -1,0 +1,17 @@
+xllforge
+Licensed under MIT OR Apache-2.0.
+
+Parts of crates/xllforge-sys were written with reference to the xlfn-sys crate
+of xlfn (MIT OR Apache-2.0), Copyright (c) 2026 nakashima-hikaru:
+
+- src/types.rs: decomposition of XLOPER12 into named union arms, and the set of
+  layout facts that are asserted at compile time.
+- src/callback.rs: cached lookup of MdCallBack12 in the host executable.
+
+The registration sequence and the recursive xlAutoFree12 in crates/xllforge
+were written with reference to xll-rs (MIT OR Apache-2.0),
+Copyright (c) 2026 Jesse Anderson. No source files were copied.
+
+Type layouts and constants describe the interface of the Microsoft Excel C API.
+Microsoft's XLCALL.H is not included. Microsoft and Excel are trademarks of the
+Microsoft group of companies; this project is not affiliated with Microsoft.
