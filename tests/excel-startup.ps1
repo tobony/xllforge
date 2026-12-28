@@ -129,9 +129,10 @@ function Get-FormulaValue($Session, [string]$Formula) {
     return $value
 }
 
-$ExcelKeys = 'Software\Microsoft\Office\16.0\Excel\Options', 'Software\Microsoft\Office\16.0\Excel\Add-in Manager'
+# The list of add-ins, and the start times that Excel records for each of them.
+$ExcelKeys = 'Options', 'Add-in Manager', 'AddInLoadTimes' | ForEach-Object { "Software\Microsoft\Office\16.0\Excel\$_" }
 
-# Every value of the keys that Excel uses for its add-in list.
+# Every value of these keys.
 function Get-ExcelRegistry {
     $state = @{}
     foreach ($path in $ExcelKeys) {
@@ -158,7 +159,7 @@ function Format-ExcelRegistry($State, [switch]$AddInsOnly) {
     }
 }
 
-# Makes both keys exactly what they were, including the values Excel itself changed.
+# Makes the keys exactly what they were, including the values Excel itself changed.
 function Restore-ExcelRegistry($State) {
     $user = [Microsoft.Win32.Registry]::CurrentUser
     foreach ($path in $ExcelKeys) {
