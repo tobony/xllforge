@@ -154,9 +154,11 @@ try {
     Check 'memory is stable' (($late - $early) -le $LimitMB) "second quarter $early MB, last $late MB, $ms ms per recalculation"
     $app.Calculate()
     $rows = $log.Range('A1:E1000').Value2
-    $ordered = $true; $right = $true; $distinct = @{}
+    $ordered = $true; $right = $true; $distinct = @{}; $newer = $null
     for ($r = 1; $r -le 1000; $r++) {
-        if ($r -gt 1 -and [string]::CompareOrdinal($rows[$r, 1], $rows[($r - 1), 1]) -gt 0) { $ordered = $false }
+        $time = $rows[$r, 1]
+        if ($newer -and [string]::CompareOrdinal($time, $newer) -gt 0) { $ordered = $false }
+        $newer = $time
         # The message must belong to the cell: P<n> fails with n + 1000.
         $n = [int]($rows[$r, 3] -replace '^.*!P', '')
         if ($rows[$r, 5] -cne "pressure $($n + 1000) MPa is outside 0..100" -or $rows[$r, 4] -cne '#NUM!') { $right = $false }
