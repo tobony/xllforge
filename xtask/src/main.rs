@@ -21,7 +21,7 @@ usage: cargo xtask <command>
   package [--no-build] [-p <package>]
       Release build for both targets, export checks, zip files, SHA256SUMS.
       --no-build packages the XLLs already in dist/ (use it after signing)
-  sign --pfx <file> | --thumbprint <sha1> [--timestamp-url <url>]
+  sign --pfx <file> | --thumbprint <sha1> [--timestamp-url <url>] [--no-verify]
       Sign and verify dist/**/*.xll (Windows only). The PFX password is read
       from the environment variable XLLFORGE_PFX_PASSWORD
 
@@ -158,11 +158,13 @@ fn run(mut args: Vec<String>) -> Result {
         "sign" => {
             let (pfx, thumbprint) = (args.value("--pfx")?, args.value("--thumbprint")?);
             let url = args.value("--timestamp-url")?;
+            let no_verify = args.flag("--no-verify");
             args.finish()?;
             sign(
                 pfx,
                 thumbprint,
                 url.as_deref().unwrap_or(DEFAULT_TIMESTAMP_URL),
+                !no_verify,
             )
         }
         "help" | "--help" | "-h" => {
@@ -334,7 +336,12 @@ fn make_package(dist: &Path, package: &str) -> Result {
     Ok(())
 }
 
-fn sign(pfx: Option<String>, thumbprint: Option<String>, timestamp_url: &str) -> Result {
+fn sign(
+    pfx: Option<String>,
+    thumbprint: Option<String>,
+    timestamp_url: &str,
+    verify: bool,
+) -> Result {
     let mut credentials: Vec<String> = match (pfx, thumbprint) {
         (Some(file), None) => vec!["/f".into(), file],
         (None, Some(sha1)) => vec!["/sha1".into(), sha1.replace(' ', "")],
@@ -371,8 +378,14 @@ fn sign(pfx: Option<String>, thumbprint: Option<String>, timestamp_url: &str) ->
         args.extend(credentials.iter().map(OsStr::new));
         run("sign", &args)?;
         // /pa: the policy for files; /tw: a missing timestamp is a failure.
-        run("verify", &["verify", "/pa", "/tw"].map(OsStr::new))?;
-        println!("signed {}", file.display());
+        // `--no-verify` exists for self-signed test certificates, whose chain
+        // is untrusted by design. Never use it for a release.
+        if verify {
+            run("verify", &["verify", "/pa", "/tw"].map(OsStr::new))?;
+            println!("signed and verified {}", file.display());
+        } else {
+            println!("signed (NOT verified) {}", file.display());
+        }
     }
     Ok(())
 }
@@ -488,7 +501,7 @@ mod tests {
 
     #[test]
     fn sign_needs_one_credential() {
-        assert!(sign(None, None, "").is_err());
-        assert!(sign(Some("a".into()), Some("b".into()), "").is_err());
+        assert!(sign(None, None, "", true).is_err());
+        assert!(sign(Some("a".into()), Some("b".into()), "", true).is_err());
     }
 }
