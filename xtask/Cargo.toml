@@ -7,3 +7,6 @@ publish = false
 
 [dependencies]
 cargo-xllforge = { path = "../crates/cargo-xllforge" }
+
+[build-dependencies]
+xllforge-host.workspace = true

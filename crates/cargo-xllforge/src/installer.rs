@@ -212,6 +212,16 @@ mod tests {
         assert_eq!(values(OPTIONS), [pair("OPEN", &own)]);
         assert!(folder.join("uninstall.ps1").exists() && folder.join("uninstall.cmd").exists());
 
+        // The descriptions come and go with the version that has them.
+        let descriptions = "demo-addin.intellisense.xml";
+        fs::write(release.join(descriptions), "<x/>").unwrap();
+        pass("install.ps1", &["-Unblock"]);
+        assert_eq!(fs::read(folder.join(descriptions)).unwrap(), b"<x/>");
+        fs::remove_file(release.join(descriptions)).unwrap();
+        pass("install.ps1", &["-Unblock"]);
+        assert!(!folder.join(descriptions).exists());
+        fs::write(release.join(descriptions), "<x/>").unwrap();
+
         // Upgrade: duplicates, another notation, a gap and an unticked entry.
         fs::write(&installed, "old").unwrap();
         let (a, b) = ("/A \"Server.Class\"", "\"C:\\Other Tools\\demo-addin.xll\"");
@@ -245,6 +255,7 @@ mod tests {
         assert_eq!(values(INACTIVE), [pair(r"C:\x.xll", "")]);
 
         // Uninstall keeps what it did not create.
+        assert!(folder.join(descriptions).exists());
         fs::write(folder.join("settings.ini"), "mine").unwrap();
         let text = pass("uninstall.ps1", &[]);
         assert!(text.contains("contains other files"), "{text}");

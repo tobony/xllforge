@@ -1,4 +1,4 @@
-//! A small JSON reader for the output of `cargo metadata`.
+//! A small JSON reader for the output of `cargo metadata` and of the fake Excel.
 
 /// Numbers, booleans and null are checked but not kept: nothing here needs them.
 #[derive(Debug, PartialEq)]

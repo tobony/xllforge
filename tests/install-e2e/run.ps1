@@ -90,6 +90,8 @@ try {
     Check 'function unknown before the installation' ((Measure-Excel '=XF.ADD(2,3)').Value -eq $NameError)
     $run = Invoke-Installer "$x64\install.ps1"
     Check 'install.ps1 succeeds' ($run.Code -eq 0)
+    $descriptions = "$product.intellisense.xml"
+    Check 'descriptions installed next to the XLL' ((Get-FileHash -LiteralPath "$folder\$descriptions").Hash -eq (Get-FileHash -LiteralPath "$x64\$descriptions").Hash)
     Check 'one entry' (Test-Entries "OPEN=$own") ((Get-Entries) -join '; ')
     $excel = Measure-Excel '=XF.ADD(2,3)'
     Check 'Excel loads it at startup: =XF.ADD(2,3) is 5' ($excel.Value -eq 5) "$($excel.Value) $($excel.Dialogs)"
@@ -195,7 +197,7 @@ try {
         $code = $LASTEXITCODE
     }
     finally { $ErrorActionPreference = 'Stop'; $env:PSModulePath = $modulePath; Pop-Location }
-    Check 'install of dist\win-x64' ($code -eq 0 -and (Test-Entries "OPEN=$own"))
+    Check 'install of dist\win-x64' ($code -eq 0 -and (Test-Path -LiteralPath "$folder\$descriptions") -and (Test-Entries "OPEN=$own"))
     $excel = Measure-Excel '=XF.ADD(2,3)'
     Check 'Excel loads it' ($excel.Value -eq 5) "$($excel.Value)"
     Push-Location -LiteralPath $repo

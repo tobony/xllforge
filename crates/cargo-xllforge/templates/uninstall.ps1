@@ -29,7 +29,7 @@ if (-not (Test-Path -LiteralPath $InstallDir)) {
     Write-Host "$Product is not installed for this user."
     exit 0
 }
-foreach ($name in "$Product.xll", 'uninstall.ps1', 'uninstall.cmd') {
+foreach ($name in "$Product.xll", $DescriptionFile, 'uninstall.ps1', 'uninstall.cmd') {
     $file = Join-Path $InstallDir $name
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
 }

@@ -106,6 +106,13 @@ $files = @{ $source = $InstalledXll }
 foreach ($name in 'uninstall.ps1', 'uninstall.cmd') {
     $files[(Join-Path $PSScriptRoot $name)] = Join-Path $InstallDir $name
 }
+$descriptions = Join-Path (Split-Path -Parent $source) $DescriptionFile
+$installedDescriptions = Join-Path $InstallDir $DescriptionFile
+if (Test-Path -LiteralPath $descriptions) { $files[$descriptions] = $installedDescriptions }
+elseif (Test-Path -LiteralPath $installedDescriptions) {
+    # They belong to the version that is being replaced.
+    Remove-Item -LiteralPath $installedDescriptions -Force
+}
 foreach ($from in $files.Keys) {
     Copy-Item -LiteralPath $from -Destination $files[$from] -Force
     if ($Unblock) { Unblock-File -LiteralPath $files[$from] }

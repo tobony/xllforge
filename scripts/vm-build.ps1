@@ -80,6 +80,17 @@ try {
             }
         }
     }
+    Invoke-Step 'descriptions' {
+        foreach ($arch in 'x64', 'x86') {
+            $file = "$PWD\dist\win-$arch\xllforge-hello.intellisense.xml"
+            $xml = New-Object System.Xml.XmlDocument
+            $xml.Load($file)
+            $count = $xml.GetElementsByTagName('Function', 'http://schemas.excel-dna.net/intellisense/1.0').Count
+            Write-Host "${arch}: $count functions described"
+            if ($count -ne 13) { throw "expected 13 functions in $file" }
+        }
+        cargo xtask describe --format markdown -o target\xllforge-hello.md
+    }
     Invoke-Step 'mock-test' { cargo xtask mock-test --target all }
     if ($Excel) {
         Invoke-Step 'excel-e2e' {

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+pub mod describe;
 mod installer;
 mod json;
 mod pe;
@@ -17,11 +18,16 @@ use std::path::{Path, PathBuf};
 pub use project::{Package, Project};
 
 /// The shared commands, for the usage text.
-pub const COMMANDS: &str = "  build [--release] [--target x64|x86|all] [-p <package>]
-      Build an add-in and copy it to dist/win-<arch>/<package>.xll
+pub const COMMANDS: &str =
+    "  build [--release] [--target x64|x86|all] [--no-intellisense] [-p <package>]
+      Build an add-in and copy it to dist/win-<arch>/<package>.xll, with the file
+      <package>.intellisense.xml for argument help while typing
+  describe [<file.xll>] [--format json|markdown|intellisense] [-o <file>] [-p <package>]
+      Print the functions of a built add-in with their descriptions (Windows only).
+      Default: the XLL in dist/, as JSON
   exports <file> [--require name,name,...] [--forbid-decorated]
       Print the exported names of a PE file and optionally check them
-  package [--no-build] [-p <package>]
+  package [--no-build] [--no-intellisense] [-p <package>]
       Release build for both targets, export checks, zip files, SHA256SUMS.
       --no-build packages the XLLs already in dist/ (use it after signing).
       Each zip contains install.cmd and uninstall.cmd for the users
@@ -192,6 +198,11 @@ pub fn run(context: &Context, command: &str, args: Vec<String>) -> Option<Result
     let args = Args(args);
     Some(match command {
         "build" => run_build(context, args),
+        "describe" => run_describe(context, args),
+        describe::CHILD => match args.0.as_slice() {
+            [xll] => describe::child(xll),
+            _ => Err("one XLL expected".into()),
+        },
         "exports" => run_exports(args),
         "package" => run_package(context, args),
         "install" => run_installer(context, args, "install.ps1"),
@@ -203,6 +214,7 @@ pub fn run(context: &Context, command: &str, args: Vec<String>) -> Option<Result
 
 fn run_build(context: &Context, mut args: Args) -> Result {
     let (release, targets) = (args.flag("--release"), args.targets()?);
+    let intellisense = !args.flag("--no-intellisense");
     let package = args.value("-p")?;
     args.finish()?;
     let project = Project::load(&context.dir)?;
@@ -211,7 +223,43 @@ fn run_build(context: &Context, mut args: Args) -> Result {
         context.package(&project, &package)?,
         &targets,
         release,
+        intellisense,
     )
+}
+
+fn run_describe(context: &Context, mut args: Args) -> Result {
+    let format = args.value("--format")?;
+    let format = describe::Format::parse(format.as_deref().unwrap_or("json"))?;
+    let (output, package) = (args.value("-o")?, args.value("-p")?);
+    let file = (!args.0.is_empty()).then(|| PathBuf::from(args.0.remove(0)));
+    args.finish()?;
+    let xll = match file {
+        Some(file) => file,
+        None => {
+            let project = Project::load(&context.dir)?;
+            let name = &context.package(&project, &package)?.name;
+            let target = describe::loadable().unwrap_or(Target::X64);
+            let dir = project.dist().join(target.dist_name());
+            let xll = dir.join(format!("{name}.xll"));
+            if !xll.exists() {
+                return Err(format!(
+                    "{} is missing: run `{} build` first",
+                    xll.display(),
+                    context.program
+                ));
+            }
+            xll
+        }
+    };
+    let title = xll.file_stem().unwrap_or_default().to_string_lossy();
+    let text = format.render(&title, &describe::functions(&xll)?);
+    match output {
+        Some(output) => write(Path::new(&output), text.as_bytes()),
+        None => {
+            print!("{text}");
+            Ok(())
+        }
+    }
 }
 
 fn run_exports(mut args: Args) -> Result {
@@ -230,14 +278,15 @@ fn run_exports(mut args: Args) -> Result {
 
 fn run_package(context: &Context, mut args: Args) -> Result {
     let no_build = args.flag("--no-build");
+    let intellisense = !args.flag("--no-intellisense");
     let package = args.value("-p")?;
     args.finish()?;
     let project = Project::load(&context.dir)?;
     let package = context.package(&project, &package)?;
     if !no_build {
-        build(&project, package, &Target::ALL, true)?;
+        build(&project, package, &Target::ALL, true, intellisense)?;
     }
-    make_package(&project.dist(), package, &project.root)
+    make_package(&project.dist(), package, &project.root, intellisense)
 }
 
 fn run_installer(context: &Context, mut args: Args, script: &str) -> Result {
@@ -293,7 +342,13 @@ pub fn write(path: &Path, data: &[u8]) -> Result {
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-fn build(project: &Project, package: &Package, targets: &[Target], release: bool) -> Result {
+fn build(
+    project: &Project,
+    package: &Package,
+    targets: &[Target],
+    release: bool,
+    intellisense: bool,
+) -> Result {
     let (name, dll_name) = (&package.name, package.dll_name()?);
     // All of them first, so that a missing one is reported before a long build.
     for target in targets {
@@ -309,6 +364,49 @@ fn build(project: &Project, package: &Package, targets: &[Target], release: bool
             .join(format!("{name}.xll"));
         write(&xll, &read(&dll)?)?;
         println!("{}", xll.display());
+        // Whatever happens next, no old descriptions stay next to the new XLL.
+        let old = xll.with_file_name(describe::intellisense_file(name));
+        if old.exists() {
+            fs::remove_file(&old).map_err(|e| format!("cannot delete {}: {e}", old.display()))?;
+        }
+    }
+    if !intellisense {
+        return Ok(());
+    }
+    write_intellisense(project, package, targets, release).map_err(|e| {
+        format!("{e}\nThe XLL is built. --no-intellisense leaves out the descriptions.")
+    })
+}
+
+/// Writes the description file next to the XLL of each target. All of them come from the
+/// build that this program can load; the source is the same.
+fn write_intellisense(
+    project: &Project,
+    package: &Package,
+    targets: &[Target],
+    release: bool,
+) -> Result {
+    let Some(native) = describe::loadable() else {
+        println!("No IntelliSense file: this program cannot load an XLL on this system");
+        return Ok(());
+    };
+    let name = &package.name;
+    let dir = |target: Target| project.dist().join(target.dist_name());
+    let xll = if targets.contains(&native) {
+        dir(native).join(format!("{name}.xll"))
+    } else {
+        println!("Building for {} to read the descriptions", native.triple());
+        project.require_target(native)?;
+        project
+            .cargo_build(&[name], native, release)?
+            .join(package.dll_name()?)
+    };
+    let functions = describe::functions(&xll)?;
+    let text = describe::Format::IntelliSense.render(name, &functions);
+    for target in targets {
+        let file = dir(*target).join(describe::intellisense_file(name));
+        write(&file, text.as_bytes())?;
+        println!("{}", file.display());
     }
     Ok(())
 }
@@ -338,7 +436,7 @@ fn check_exports(file: &Path, require: &[&str], forbid_decorated: bool) -> Resul
 
 /// Checks the XLLs in `dist`, then writes one zip per target and SHA256SUMS.
 /// Licence files come from the package, or else from the workspace root.
-fn make_package(dist: &Path, package: &Package, root: &Path) -> Result {
+fn make_package(dist: &Path, package: &Package, root: &Path, intellisense: bool) -> Result {
     let Package { name, version, .. } = package;
     let mut sums = String::new();
     for target in Target::ALL {
@@ -351,6 +449,13 @@ fn make_package(dist: &Path, package: &Package, root: &Path) -> Result {
             archive::sha256_hex(&xll_data)
         );
         let mut entries = vec![(format!("{name}.xll"), xll_data)];
+        let descriptions = describe::intellisense_file(name);
+        let path = dist.join(platform).join(&descriptions);
+        if intellisense && path.exists() {
+            entries.push((descriptions, read(&path)?));
+        } else if intellisense {
+            println!("{platform}: no {descriptions}, so no argument help while typing");
+        }
         entries.extend(installer::files(package, target));
         for text in LICENSE_FILES {
             let places = [package.dir.join(text), root.join(text)];
@@ -408,18 +513,26 @@ mod tests {
         .unwrap();
         write(&root.join("LICENSE"), b"terms").unwrap();
 
-        let error = make_package(&dist, &package, &root).unwrap_err();
+        let error = make_package(&dist, &package, &root, true).unwrap_err();
         assert!(error.contains("missing export: xlAutoOpen"), "{error}");
         assert!(error.contains("decorated export: _xlAutoOpen@0"), "{error}");
         assert!(!dist.join("SHA256SUMS").exists());
 
         write(&xll(Target::X86), &pe::tests::fixture(false, &ENTRY_POINTS)).unwrap();
-        make_package(&dist, &package, &root).unwrap();
+        make_package(&dist, &package, &root, true).unwrap();
         let sums = fs::read_to_string(dist.join("SHA256SUMS")).unwrap();
         assert_eq!(sums.lines().count(), 4);
         let line = format!("{}  win-x64/demo.xll\n", archive::sha256_hex(&good));
         assert!(sums.contains(&line));
-        let zip = read(&dist.join("demo-1.2.3-win-x64.zip")).unwrap();
+        let zip = || read(&dist.join("demo-1.2.3-win-x64.zip")).unwrap();
+        let has = |text: &[u8]| zip().windows(text.len()).any(|w| w == text);
+        assert!(!has(b"demo.intellisense.xml"));
+        write(&dist.join("win-x64/demo.intellisense.xml"), b"<described/>").unwrap();
+        make_package(&dist, &package, &root, false).unwrap();
+        assert!(!has(b"demo.intellisense.xml"));
+        make_package(&dist, &package, &root, true).unwrap();
+        assert!(has(b"demo.intellisense.xml<described/>"));
+        let zip = zip();
         assert!(zip.windows(12).any(|w| w == b"LICENSEterms"));
         for name in ["install.cmd", "uninstall.ps1", "README.txt"] {
             assert!(zip.windows(name.len()).any(|w| w == name.as_bytes()));

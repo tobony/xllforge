@@ -57,6 +57,34 @@ fn new_add_in_builds() {
             .args(["exports", "--forbid-decorated", "--require"])
             .arg("xlAutoOpen,xlAutoFree12,xf_mydemo_add")
             .arg(&xll));
+
+        // The descriptions come from the functions the XLL registers.
+        let descriptions = root.join(format!("dist/win-{arch}/my-demo.intellisense.xml"));
+        let want = r#"<?xml version="1.0" encoding="utf-8"?>
+<IntelliSense xmlns="http://schemas.excel-dna.net/intellisense/1.0">
+  <FunctionInfo>
+    <Function Name="MYDEMO.ADD" Description="Adds two numbers">
+      <Argument Name="a" Description="First number" />
+      <Argument Name="b" Description="Second number" />
+    </Function>
+  </FunctionInfo>
+</IntelliSense>
+"#;
+        assert_eq!(fs::read_to_string(&descriptions).unwrap(), want);
+        run(tool().current_dir(&root).args([
+            "describe",
+            "--format",
+            "markdown",
+            "-o",
+            "FUNCTIONS.md",
+        ]));
+        let reference = fs::read_to_string(root.join("FUNCTIONS.md")).unwrap();
+        assert!(reference.contains("=MYDEMO.ADD(a, b)"), "{reference}");
+        // The XLL is not locked, and without descriptions the old file goes away.
+        run(tool()
+            .current_dir(&root)
+            .args(["build", "--no-intellisense", "--target", arch]));
+        assert!(xll.exists() && !descriptions.exists());
     }
     fs::remove_dir_all(&dir).unwrap();
 }

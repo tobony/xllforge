@@ -1,5 +1,7 @@
 //! Reads the export names of a PE file (PE32 and PE32+).
 
+use crate::Target;
+
 /// Little-endian, bounds-checked access.
 struct Bytes<'a>(&'a [u8]);
 
@@ -29,16 +31,32 @@ impl Bytes<'_> {
     }
 }
 
-/// Names in the export table, in table (sorted) order. Empty without a table.
-pub fn exports(file: &[u8]) -> Result<Vec<String>, String> {
-    let pe = Bytes(file);
-    if !file.starts_with(b"MZ") {
+/// Offset of the PE signature.
+fn header(pe: &Bytes) -> Result<usize, String> {
+    if !pe.0.starts_with(b"MZ") {
         return Err("not a PE file: no MZ signature".into());
     }
     let header = pe.u32(0x3c)?;
     if pe.array::<4>(header)? != *b"PE\0\0" {
         return Err("not a PE file: no PE signature".into());
     }
+    Ok(header)
+}
+
+/// The Excel that can load the file.
+pub fn target(file: &[u8]) -> Result<Target, String> {
+    let pe = Bytes(file);
+    match pe.u16(header(&pe)? + 4)? {
+        0x8664 => Ok(Target::X64),
+        0x14c => Ok(Target::X86),
+        machine => Err(format!("unknown machine type {machine:#x}")),
+    }
+}
+
+/// Names in the export table, in table (sorted) order. Empty without a table.
+pub fn exports(file: &[u8]) -> Result<Vec<String>, String> {
+    let pe = Bytes(file);
+    let header = header(&pe)?;
     let section_count = pe.u16(header + 6)?;
     let optional_size = pe.u16(header + 20)?;
     let optional = header + 24;

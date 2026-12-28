@@ -6,7 +6,7 @@ mod mock_test;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use cargo_xllforge::{read, write, Args, Context, Project, Result, Target, COMMANDS};
+use cargo_xllforge::{describe, read, write, Args, Context, Project, Result, Target, COMMANDS};
 
 const MOCK_TEST: &str = "  mock-test [--release] [--target x64|x86|all]
       Run the hello add-in in xll-mock-host (Windows only)";
@@ -64,6 +64,15 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
     let project = Project::load(dir)?;
     let dll_name = project.package(Some(HELLO), dir)?.dll_name()?;
     let mut failed = 0;
+    // `build` describes all targets with the build that this program can load.
+    let described = match describe::loadable() {
+        None => None,
+        Some(native) => {
+            project.require_target(native)?;
+            let dir = project.cargo_build(&[HELLO], native, release)?;
+            Some(describe::functions(&dir.join(&dll_name))?)
+        }
+    };
     for target in targets {
         project.require_target(*target)?;
         let dir = project.cargo_build(&[HELLO, "xll-mock-host"], *target, release)?;
@@ -82,6 +91,14 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
             want: "exit code: 0".into(),
             got: output.status.to_string(),
         });
+
+        if let Some(described) = &described {
+            checks.push(mock_test::Check {
+                name: "descriptions equal the registrations".into(),
+                want: format!("{:?}", Ok::<_, String>(described)),
+                got: format!("{:?}", describe::parse_events(&stdout)),
+            });
+        }
 
         println!("\nmock-test {}", target.triple());
         for check in &checks {

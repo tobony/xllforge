@@ -5,6 +5,8 @@ $Product = '{{PRODUCT}}'
 $Version = '{{VERSION}}'
 $InstallDir = Join-Path $env:APPDATA $Product
 $InstalledXll = Join-Path $InstallDir "$Product.xll"
+# Descriptions for the add-in Excel-DNA IntelliSense, if the author ships them.
+$DescriptionFile = "$Product.intellisense.xml"
 
 # Expected problems end here: one readable message instead of a PowerShell error record.
 trap {

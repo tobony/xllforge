@@ -1,6 +1,6 @@
 [package]
 name = "cargo-xllforge"
-description = "Cargo subcommand that creates, builds, checks, packages and signs Excel XLL add-ins"
+description = "Cargo subcommand that creates, builds, describes, packages and signs Excel XLL add-ins"
 version.workspace = true
 edition.workspace = true
 # Newer than the libraries need: the tool is not a dependency of add-ins.
@@ -9,6 +9,10 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
-# No dependencies on purpose, so that `cargo install` is quick. src/json.rs reads
+# Only crates of this repository, so that `cargo install` is quick. src/json.rs reads
 # the output of `cargo metadata`.
 [dependencies]
+xllforge-host.workspace = true
+
+[build-dependencies]
+xllforge-host.workspace = true
