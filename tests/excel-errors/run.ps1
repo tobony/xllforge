@@ -152,6 +152,7 @@ try {
     $quarter = [int][Math]::Floor($samples.Count / 4)
     $early = Get-Median $samples.GetRange($quarter, $quarter)
     $late = Get-Median $samples.GetRange($samples.Count - $quarter, $quarter)
+    Write-Host "      MB: $($samples -join ' ')"
     Check 'memory is stable' (($late - $early) -le $LimitMB) "second quarter $early MB, last $late MB, $ms ms per recalculation"
     $app.Calculate()
     $rows = $log.Range('A1:E1000').Value2
