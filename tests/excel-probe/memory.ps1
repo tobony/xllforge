@@ -13,6 +13,9 @@ param(
     [int]$Recalculations = 200,
     [int]$SampleEvery = 5,
     [switch]$OneThread,
+    # A formula for the first cells of a second sheet. It can refer to the others as Sheet1!P1.
+    [string]$Extra = '',
+    [int]$ExtraCells = 1,
     # For scalar_probe: 1 (ended) and 2 (canceled) register an empty handler for the event.
     [string]$Events = '',
     # Measure again after Excel had nothing to do for this many seconds.
@@ -35,6 +38,7 @@ try {
     $app.Calculation = -4135   # manual
     $app.ScreenUpdating = $false
     $sheet.Range("P1:P$Cells").Formula2 = $Formula
+    if ($Extra) { $app.ActiveWorkbook.Worksheets.Add().Range("H1:H$ExtraCells").Formula2 = $Extra }
     $samples = New-Object System.Collections.ArrayList
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     for ($i = 1; $i -le $Recalculations; $i++) {
@@ -43,6 +47,7 @@ try {
     }
     $ms = [Math]::Round($watch.Elapsed.TotalMilliseconds / $Recalculations, 1)
     if ($Events) { Write-Host "empty handlers for the events $Events" }
+    if ($Extra) { Write-Host "$ExtraCells x $Extra" }
     Write-Host "$Formula$(if ($OneThread) { ', one thread' }), $Cells cells, $Recalculations recalculations, $ms ms each, a sample every $SampleEvery"
     Write-Host 'tenth of the run: minimum, median, maximum in MB'
     $kb = ($samples[-1] - $samples[[int]($samples.Count / 5)]) * 1024 / ($Recalculations * 0.8)
