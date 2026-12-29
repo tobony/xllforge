@@ -182,6 +182,19 @@ fn manual_value(name: String) -> Result<XlValue, XlFailure> {
     MANUAL.value(&[&name])
 }
 
+/// `wide, ...` shows the number of its texts and their length.
+static WIDE: RtdSource = RtdSource::new("wide", |topic, publisher| {
+    let units: usize = topic.iter().map(|s| s.encode_utf16().count()).sum();
+    publisher.set(format!("{} {units}", topic.len()));
+    Ok(Subscription::default())
+});
+
+#[xl_fn(name = "R.WIDE")]
+fn wide(texts: i32, length: i32) -> Result<XlValue, XlFailure> {
+    let text = "w".repeat(length as usize);
+    WIDE.value(&vec![text.as_str(); texts as usize])
+}
+
 #[xl_fn(name = "R.STUBBORN")]
 fn stubborn(milliseconds: i32) -> Result<XlValue, XlFailure> {
     STUBBORN.value(&[&milliseconds.to_string()])
@@ -231,8 +244,8 @@ fn traced(source: RtdSource) -> RtdSource {
 xllforge::addin! {
     name: "xllforge rtd check",
     functions: [
-        tick, fast, kind, manual_value, stubborn, several, put, thread_safe, stats,
+        tick, fast, kind, manual_value, stubborn, several, put, thread_safe, stats, wide,
     ],
     diagnostics: "R",
-    rtd: [traced(TICK), FAST, KIND, MANUAL, STUBBORN],
+    rtd: [traced(TICK), FAST, KIND, MANUAL, STUBBORN, WIDE],
 }

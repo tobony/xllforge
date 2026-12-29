@@ -144,6 +144,8 @@ No linker sections or start-up code are involved. Consequences:
 `PREFIX.LASTERROR` and `PREFIX.ERRORS`, exported as `xllforge_last_error` and
 `xllforge_errors`, `error_log: N` sets the size of the log, see [ERRORS.md](ERRORS.md), and
 `async_workers: N` and `async_queue: N` are described in [ASYNC.md](ASYNC.md#threads-and-queue).
+`rtd: [SOURCE, ...]` lists the sources of [real-time data](RTD.md). It needs the feature `rtd` and may
+have a `#[cfg(...)]` attribute.
 An entry in `functions` can have a `#[cfg(...)]` attribute.
 
 `addin!` still accepts a list of `FunctionSpec` expressions for functions exported by

@@ -108,6 +108,9 @@ Good to know:
 - The scripts need Windows PowerShell 5.1, which is part of Windows 10 and 11. `install.cmd`
   passes `-ExecutionPolicy Bypass` for this one process; a group policy has priority.
 
+- With [real-time data](RTD.md#registration), the add-in writes entries to the user's registry when it is
+  loaded and removes them when it is closed. The installer has nothing to do for that.
+
 ## What the installer does
 
 ### Finding Excel
@@ -148,5 +151,6 @@ locks a loaded `.xll` and writes its own list when it closes after a change.
 
 ### Uninstallation
 
-Removes the entry from both keys, for every Office version, then the `.xll`, its
+Removes the entry from both keys, for every Office version, and entries for real-time data that a crash
+of Excel has left. These are recognised by the full path of the add-in. Then it removes the `.xll`, its
 `.intellisense.xml` and the uninstaller, and the folder if it is empty.

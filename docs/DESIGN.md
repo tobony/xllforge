@@ -202,6 +202,35 @@ feature `async`.
 - The error log needs the calling cell, which only the thread of Excel can ask for. This costs
   about 2 microseconds for each call, also for those that succeed. `error_log: 0` avoids it.
 
+## Real-time data
+
+User guide, sources and measurements: `docs/RTD.md`. Code: `src/rtd.rs` (API), `src/rtd/hub.rs` (topics,
+no unsafe code, tested on every OS) and `src/rtd/com.rs` with `com/windows.rs` (COM, window, registry),
+only with the feature `rtd`.
+
+- Without the feature nothing of it is linked: the hello add-in built before and after has the same
+  size, exports and imports. With it, there are no new exports either, because the class
+  object is registered with the process instead of `DllGetClassObject`.
+- The interfaces are written by hand, with asserts for size and slots on both targets. Excel uses the
+  late-bound half (`Invoke`), so both halves work; `Invoke` unpacks the arguments and calls
+  the methods in the table.
+- All state is in statics, and COM objects are handles to it. Every object and reference held
+  by others is counted. `xlAutoClose` gives the reference to the DLL back only if the count is 0
+  and all threads and publishers are gone.
+- Only the main thread calls Excel's object. Other threads post a message to a window. The
+  alternatives, the global interface table or a thread of our own with COM, need more code and can block.
+- A topic keeps its latest value only. So memory depends on the number of topics, not on the rate.
+- The ProgID and the class are the same everywhere, because Excel stores the ProgID in workbooks and connects
+  their topics before it calculates. So a topic must say all that is needed to connect it, and
+  sources are listed in `addin!` and found by name.
+- `RtdSource::value` is a safe function that calls Excel. It refuses unless the current thread is the main
+  thread and inside a function that Excel has called. The author's code that runs in calls through COM does
+  not count as such.
+- Closing with live topics: an empty hub takes over their numbers, shows errors and notifies Excel. The
+  next `xlAutoOpen` takes them over from it.
+- `xlAutoOpen` writes to the registry only if COM runs on its thread. So `cargo xllforge describe` and
+  the mock host leave no trace.
+
 ## Build tool and version information
 
 - `cargo-xllforge` is a binary and a library. The library exists for `xtask` only

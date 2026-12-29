@@ -14,8 +14,11 @@ pointless, so run them in order.
 
 ```text
 cargo test --workspace
-cargo test -p xllforge      # without the feature async, which the hello add-in turns on
+cargo test -p xllforge      # without the features async and rtd, which the hello add-in turns on
 ```
+
+On Windows, they include a test that plays Excel for real-time data: it finds the server through the
+registry and calls it through COM, for x64 and x86.
 
 ## 2. Target checks
 
@@ -33,7 +36,7 @@ cargo xtask mock-test [--release] [--target x64|x86|all]
 ```
 
 This builds the hello add-in and `xll-mock-host`, runs the host and compares its
-output, first without and then with the feature `async`. 64-bit Windows runs both targets.
+output, first without and then with the features `async` and `rtd`. 64-bit Windows runs both targets.
 
 `xll-mock-host` is a small fake Excel. It exports `MdCallBack12`, loads the XLL,
 calls `xlAutoOpen` and then the functions named on the command line:
@@ -91,16 +94,18 @@ More scripts drive real Excel. They are not part of the regression run:
 | `tests\excel-soak\run.ps1 -XllPath <xll>` | Recalculates matrix formulas 600 times (`-Recalculations`) and fails if Excel's memory keeps growing |
 | `tests\excel-errors\run.ps1 -XllPath <xll>` | Error log: order after edits, 20,000 failing cells on all threads, memory, renamed workbook, debug output. Close DebugView first |
 | `tests\excel-async\run.ps1` | Asynchronous functions, see below |
+| `tests\excel-rtd\run.ps1` | Real-time data, see below |
 | `tests\install-e2e\run.ps1` | Install and uninstall, see below |
 | `tests\intellisense-e2e\run.ps1` | Argument help with the real Excel-DNA IntelliSense, see below |
 | `tests\excel-perf\run.ps1` | Benchmark, see [PERF.md](PERF.md) |
 | `tests\excel-probe\fp12.ps1` | Measures how Excel treats `FP12` values, for [ABI-NOTES.md](ABI-NOTES.md). `-InvalidHeaders` crashes the Excel it started |
 | `tests\excel-probe\caller.ps1` | Measures `xlfCaller` and reference arguments, for [ABI-NOTES.md](ABI-NOTES.md) |
 | `tests\excel-probe\async.ps1` | Measures asynchronous functions, events and interrupts, for [ASYNC.md](ASYNC.md). Uses the keyboard. The section `never` hangs its Excel on purpose, which is killed 7 minutes after the start |
+| `tests\excel-probe\rtd.ps1` | Shows each call of Excel to a real-time data server, for [RTD.md](RTD.md) |
 | `tests\excel-probe\startup.ps1 -XllPath <xll>` | Measures how Excel stores and reads its list of add-ins |
 | `tests\excel-probe\blocked.ps1 -XllPath <xll>` | Shows how Excel treats a downloaded XLL |
 
-The benchmark, `excel-async` and the `fp12`, `caller` and `async` probes need an example DLL built first; the head of each script has the command.
+The benchmark, `excel-async`, `excel-rtd` and the `fp12`, `caller`, `async` and `rtd` probes need an example DLL built first; the head of each script has the command.
 All scripts share `tests\excel-common.ps1`, which starts and closes Excel.
 
 ## Asynchronous functions
@@ -118,6 +123,24 @@ pending, five times each, and memory. `-Only unload,exit` runs single sections.
 **It presses keys. Leave mouse and keyboard alone, and the desktop unlocked.** Excel does not answer
 other programs while results are pending, so this state can only be reached and left like a
 user does it. A watchdog kills the Excel of the test if it hangs for 10 minutes.
+
+## Real-time data
+
+`tests\excel-e2e\rtd.ps1` checks `XF.TICK` and is part of the regression run. The thorough test takes
+about 5 minutes:
+
+```powershell
+cargo build --release -p xllforge --features rtd --example rtd_check --target x86_64-pc-windows-msvc
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-rtd\run.ps1
+```
+
+It covers updates without recalculation, shared topics, working while 500 cells wait, publishing without a
+pause for 2 minutes, saved workbooks, a crash, two Excels, and five times each closing the workbook,
+unloading the add-in and quitting Excel with live topics. `-Only unload,exit` runs single
+sections. **The section `working` presses keys.**
+
+The scripts change Excel's interval for real-time data and restore it. They fail if an
+entry is left in the registry.
 
 ## Installer
 
@@ -171,7 +194,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\vm-build.ps1 -Excel
 
 This pulls, builds both targets, checks exports, version information and descriptions, and runs
 layer 3. With `-Excel` it
-also runs layer 4 with the XLL that matches the installed Office. `-NoPull` tests the
+also runs layer 4, including real-time data, with the XLL that matches the installed Office. `-NoPull` tests the
 working tree as it is.
 
 ## The `cargo xllforge` tool
@@ -198,5 +221,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-e2e\run.ps1 -Xll
 ## CI
 
 `.github/workflows/ci.yml` runs formatting, Clippy and layers 1 to 3 for both targets, with
-and without the feature `async`.
+and without the features `async` and `rtd`.
 Layer 4 is manual, because GitHub's runners have no Excel.

@@ -50,8 +50,9 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    results arrive, so this frees threads and allows interrupting, but users cannot work on
    during a long wait; item 7 can do that. Original plan: Run a slow function on a worker thread and
    deliver the result with `xlAsyncReturn`, so Excel stays responsive.
-7. **RTD (real-time data).** Push live updates into cells through Excel's
-   RTD mechanism.
+7. **Done (2026-12-29): RTD (real-time data).** See [RTD.md](RTD.md); verified in 64-bit Excel. For
+   x86, a unit test calls the server through COM like Excel does; not verified in 32-bit Excel.
+   Original plan: Push live updates into cells through Excel's RTD mechanism.
 
 ## Out of scope
 

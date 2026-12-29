@@ -86,8 +86,7 @@ Measured in 64-bit Excel 2021 with `tests/excel-async/run.ps1` and `tests/excel-
   `CalculateUntilAsyncQueriesDone` was needed.
 
 This is how Excel implements asynchronous functions. It frees the calculation threads; it does not
-let users work on for minutes while a result is on its way. That needs RTD, the next item in the
-[roadmap](ROADMAP.md).
+let users work on for minutes while a result is on its way. [Real-time data](RTD.md) does.
 
 ### Closing
 

@@ -4,10 +4,11 @@ Build native Excel XLL add-ins in Rust.
 
 xllforge turns Rust functions into worksheet functions for 32-bit and 64-bit
 desktop Excel on Windows. The result is a single `.xll` file with no .NET runtime
-and no COM registration.
+and nothing to register as administrator.
 
-**Scope:** worksheet functions (UDFs), optionally asynchronous, MSVC targets, stable Rust.
-**Out of scope:** ribbon, task panes, object handles. RTD is [planned](docs/ROADMAP.md).
+**Scope:** worksheet functions (UDFs), optionally asynchronous or with real-time data (RTD), MSVC
+targets, stable Rust.
+**Out of scope:** ribbon, task panes, object handles.
 
 ## Status
 
@@ -23,6 +24,7 @@ Early development; nothing is released yet.
 | `#[xl_fn]` macro | Done |
 | Error messages, `LASTERROR` and `ERRORS` | Tested in 64-bit Excel; x86 with the mock host |
 | Asynchronous functions (feature `async`) | Tested in 64-bit Excel; x86 with the mock host |
+| Real-time data (feature `rtd`) | Tested in 64-bit Excel; x86 with a COM client in the unit tests |
 | `cargo xllforge` tool, version information | Tested on Windows 11 for x64 and x86 |
 | Installer in release zips | Tested with 64-bit Excel 2021, started normally |
 | Argument help while typing | Tested in 64-bit Excel with Excel-DNA IntelliSense 1.9.0; not in 32-bit Excel |
@@ -49,6 +51,7 @@ In Excel, choose File > Options > Add-ins > Excel Add-ins > Go > Browse and pick
 =XF.SCALE(A1:C9,2)  every cell times 2
 =XF.HEAD(150)       #NUM!, and =XF.LASTERROR() says why
 =XF.SLOWADD(2,3,1000)   5 after a second, without blocking a calculation thread
+=XF.TICK(1000)      counts up by itself, while you go on working
 ```
 
 The add-in source is [examples/hello](examples/hello/src/lib.rs). Run
@@ -156,6 +159,8 @@ Notes:
 - `#[xl_fn(async)]` runs a function that waits, for example for a server, on a thread of the
   add-in. Excel calculates other cells meanwhile, and Esc works at once. Needs the feature
   `async`; see [docs/ASYNC.md](docs/ASYNC.md).
+- Cells can show values that change by themselves, such as prices or measurements: publish
+  them from any thread. Needs the feature `rtd`; see [docs/RTD.md](docs/RTD.md).
 - Add `thread_safe` only to functions that touch no shared mutable state.
   Excel then calls them from several calculation threads.
 - A panic never crosses into Excel. It surfaces as `#VALUE!` (or `#NUM!` on
@@ -171,6 +176,7 @@ Notes:
 - [Argument help while typing](docs/INTELLISENSE.md)
 - [Error details](docs/ERRORS.md)
 - [Asynchronous functions](docs/ASYNC.md)
+- [Real-time data](docs/RTD.md)
 - [Design contract](docs/DESIGN.md)
 - [Testing](docs/TESTING.md)
 - [Performance](docs/PERF.md)

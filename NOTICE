@@ -20,6 +20,11 @@ The lazy fallback of an asynchronous answer, which is sent when the owner is dro
 crates/xllforge/src/asynchronous.rs, is also used by xlfn (see above). The
 implementation is independent.
 
+Real-time data in crates/xllforge/src/rtd was written with reference to xlfn (see above), for the
+interfaces and the volatile registry entries, and to Excel-DNA (zlib licence), Copyright (c) Govert van
+Drimmelen, for the use of a class object with registry entries. The implementation is
+independent.
+
 Type layouts and constants describe the interface of the Microsoft Excel C API.
 Microsoft's XLCALL.H is not included. Microsoft and Excel are trademarks of the
 Microsoft group of companies; this project is not affiliated with Microsoft.
