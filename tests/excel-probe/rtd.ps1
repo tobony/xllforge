@@ -107,7 +107,8 @@ try {
         $sheet.Range('A1').Formula2 = '=R.TICK("a",50)'
         Start-Sleep -Milliseconds 700
         Show $sheet 'A1'
-        Write-Host "unregister: $($s.App.ExecuteExcel4Macro("UNREGISTER(""$xll"")"))"
+        $result = $s.App.ExecuteExcel4Macro('UNREGISTER("' + $xll + '")')
+        Write-Host "unregister: $result"
         $loaded = @((Get-Process -Id $s.Process.Id).Modules | Where-Object { $_.FileName -eq $xll }).Count
         Write-Host "still loaded: $loaded, registry: $((Get-RtdRegistration) -join ' ')"
         Start-Sleep -Milliseconds 1000
