@@ -19,8 +19,16 @@ function Restore-RtdThrottle($Original) {
 
 # Every entry that xllforge makes, in any process.
 function Get-RtdRegistration {
-    $classes = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes')
-    return @($classes.GetSubKeyNames() | Where-Object { $_ -like 'xllforge.*' })
+    $found = @()
+    foreach ($path in 'Software\Classes', 'Software\Classes\CLSID', 'Software\Classes\Wow6432Node\CLSID') {
+        $parent = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($path)
+        if ($null -eq $parent) { continue }
+        foreach ($name in $parent.GetSubKeyNames() -match '^(xllforge\.|\{)') {
+            $key = $parent.OpenSubKey($name)
+            if ($null -ne $key -and $null -ne $key.GetValue('xllforge')) { $found += $name }
+        }
+    }
+    return $found
 }
 
 function Start-RtdTrace { Set-Content -LiteralPath $RtdTrace -Value '' -Encoding ascii -NoNewline }

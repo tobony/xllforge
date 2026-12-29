@@ -33,20 +33,28 @@ union VariantData {
     boolean: i16,
     scode: i32,
     bstr: *mut u16,
+    pointer: *mut c_void,
     /// The largest member, which only records use.
     record: [*mut c_void; 2],
 }
 
 const VT_EMPTY: u16 = 0;
 const VT_R8: u16 = 5;
+const VT_I4: u16 = 3;
 const VT_BSTR: u16 = 8;
+const VT_DISPATCH: u16 = 9;
 const VT_ERROR: u16 = 10;
 const VT_BOOL: u16 = 11;
 const VT_VARIANT: u16 = 12;
+const VT_UNKNOWN: u16 = 13;
+const VT_ARRAY: u16 = 0x2000;
+const VT_BYREF: u16 = 0x4000;
 
 type Hresult = i32;
 const S_OK: Hresult = 0;
 const E_NOTIMPL: Hresult = 0x8000_4001_u32 as i32;
+const DISP_E_MEMBERNOTFOUND: Hresult = 0x8002_0003_u32 as i32;
+const DISP_E_TYPEMISMATCH: Hresult = 0x8002_0005_u32 as i32;
 const E_NOINTERFACE: Hresult = 0x8000_4002_u32 as i32;
 const E_POINTER: Hresult = 0x8000_4003_u32 as i32;
 const E_FAIL: Hresult = 0x8000_4005_u32 as i32;
@@ -54,6 +62,8 @@ const E_UNEXPECTED: Hresult = 0x8000_FFFF_u32 as i32;
 const E_OUTOFMEMORY: Hresult = 0x8007_000E_u32 as i32;
 const CLASS_E_NOAGGREGATION: Hresult = 0x8004_0110_u32 as i32;
 const DISP_E_UNKNOWNNAME: Hresult = 0x8002_0006_u32 as i32;
+const DISP_E_NONAMEDARGS: Hresult = 0x8002_0007_u32 as i32;
+const DISP_E_BADPARAMCOUNT: Hresult = 0x8002_000E_u32 as i32;
 
 const IID_UNKNOWN: Guid = Guid(0, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 const IID_CLASS_FACTORY: Guid = Guid(1, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
@@ -64,6 +74,32 @@ const IID_RTD_SERVER: Guid = Guid(
     0x11D3,
     [0x8F, 0x3E, 0x00, 0xC0, 0x4F, 0x36, 0x51, 0xB8],
 );
+
+const IID_UPDATE_EVENT: Guid = Guid(
+    0xA437_88C1,
+    0xD91B,
+    0x11D3,
+    [0x8F, 0x39, 0x00, 0xC0, 0x4F, 0x36, 0x51, 0xB8],
+);
+
+/// The methods by name, which is how Excel calls them, with their numbers in the type library.
+const METHODS: [(&str, i32); 6] = [
+    ("ServerStart", 10),
+    ("ConnectData", 11),
+    ("RefreshData", 12),
+    ("DisconnectData", 13),
+    ("Heartbeat", 14),
+    ("ServerTerminate", 15),
+];
+
+/// Arguments of a call by number. They are in reverse order.
+#[repr(C)]
+struct Arguments {
+    values: *mut Variant,
+    names: *mut i32,
+    count: u32,
+    named: u32,
+}
 
 type QueryInterface =
     unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> Hresult;
@@ -95,7 +131,7 @@ struct DispatchVtable {
         *const Guid,
         u32,
         u16,
-        *mut c_void,
+        *mut Arguments,
         *mut Variant,
         *mut c_void,
         *mut u32,
@@ -151,6 +187,7 @@ const _: () = {
     const POINTER: usize = size_of::<usize>();
     assert!(size_of::<Guid>() == 16 && align_of::<Guid>() == 4);
     assert!(size_of::<Variant>() == 8 + 2 * POINTER && offset_of!(Variant, data) == 8);
+    assert!(size_of::<Arguments>() == 2 * POINTER + 8);
     assert!(size_of::<UnknownVtable>() == 3 * POINTER);
     assert!(size_of::<DispatchVtable>() == 7 * POINTER);
     assert!(size_of::<ClassFactoryVtable>() == 5 * POINTER);

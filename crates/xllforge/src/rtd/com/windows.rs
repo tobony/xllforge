@@ -60,6 +60,7 @@ extern "system" {
 extern "system" {
     fn SysAllocStringLen(text: *const u16, length: u32) -> *mut u16;
     fn SysStringLen(text: *const u16) -> u32;
+    fn VariantClear(variant: *mut Variant) -> Hresult;
     fn SafeArrayCreate(vt: u16, dimensions: u32, bounds: *const Bound) -> *mut c_void;
     fn SafeArrayDestroy(array: *mut c_void) -> Hresult;
     fn SafeArrayGetDim(array: *mut c_void) -> u32;
@@ -231,6 +232,7 @@ unsafe fn query(
         trace_call(|| format!("QueryInterface {} refused", guid_text(id)));
         return E_NOINTERFACE;
     }
+    trace_call(|| format!("QueryInterface {}", guid_text(id)));
     // SAFETY: the caller holds a reference while it calls, and gets another one.
     unsafe {
         add_ref(this);
@@ -275,8 +277,7 @@ static SERVER: RtdServerVtable = RtdServerVtable {
     server_terminate,
 };
 
-// Excel calls the methods through the table, never by name; see docs/RTD.md. So the late-bound
-// half of the interface only says that it is not available.
+// Excel looks the methods up by name and calls them with `Invoke`; see docs/RTD.md.
 
 unsafe extern "system" fn get_type_info_count(_: *mut c_void, count: *mut u32) -> Hresult {
     trace_call(|| "GetTypeInfoCount".into());
@@ -302,37 +303,209 @@ unsafe extern "system" fn get_type_info(
     E_NOTIMPL
 }
 
+/// Only methods have numbers here; names of parameters are unknown.
 unsafe extern "system" fn get_ids_of_names(
     _: *mut c_void,
     _: *const Guid,
-    _: *const *const u16,
+    names: *const *const u16,
     count: u32,
     _: u32,
     ids: *mut i32,
 ) -> Hresult {
-    trace_call(|| "GetIDsOfNames".into());
-    if !ids.is_null() {
-        for i in 0..count as usize {
-            // SAFETY: the caller provides space for one number for each name.
-            unsafe { ids.add(i).write(-1) };
+    method("GetIDsOfNames", || {
+        if names.is_null() || ids.is_null() || count == 0 {
+            return E_POINTER;
         }
-    }
-    DISP_E_UNKNOWNNAME
+        // SAFETY: the caller provides `count` names, which are NUL-terminated, and as many
+        // places for numbers.
+        let name = unsafe {
+            for i in 0..count as usize {
+                ids.add(i).write(-1);
+            }
+            let name = names.read();
+            if name.is_null() {
+                return E_POINTER;
+            }
+            let length = (0..64).take_while(|&i| *name.add(i) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(name, length))
+        };
+        let known = METHODS.iter().find(|(m, _)| m.eq_ignore_ascii_case(&name));
+        trace_call(|| format!("GetIDsOfNames {name} -> {known:?}"));
+        let Some((_, id)) = known else {
+            return DISP_E_UNKNOWNNAME;
+        };
+        // SAFETY: as above.
+        unsafe { ids.write(*id) };
+        match count {
+            1 => S_OK,
+            _ => DISP_E_UNKNOWNNAME,
+        }
+    })
 }
 
+/// Unpacks the arguments and calls the method in the table.
 unsafe extern "system" fn invoke(
-    _: *mut c_void,
+    this: *mut c_void,
     id: i32,
     _: *const Guid,
     _: u32,
     _: u16,
-    _: *mut c_void,
-    _: *mut Variant,
+    arguments: *mut Arguments,
+    result: *mut Variant,
     _: *mut c_void,
     _: *mut u32,
 ) -> Hresult {
-    trace_call(|| format!("Invoke {id}"));
-    E_NOTIMPL
+    let mut answer = variant(Ok(XlValue::Nil));
+    let status = method("Invoke", || {
+        let arguments: &[Variant] = if arguments.is_null() {
+            &[]
+        } else {
+            // SAFETY: a non-null pointer refers to a valid structure during the call.
+            let Arguments {
+                values,
+                count,
+                named,
+                ..
+            } = unsafe { arguments.read() };
+            if named != 0 {
+                return DISP_E_NONAMEDARGS;
+            }
+            match count {
+                0 => &[],
+                // SAFETY: it says how many values there are.
+                _ => unsafe { std::slice::from_raw_parts(values, count as usize) },
+            }
+        };
+        let types = || arguments.iter().rev().map(|a| a.vt).collect::<Vec<_>>();
+        trace_call(|| format!("Invoke {id} with {:x?}", types()));
+        let make = |vt, scode| Variant {
+            vt,
+            reserved: [0; 3],
+            data: VariantData { scode },
+        };
+        let mut number = 0;
+        // SAFETY: the arguments are valid variants, whose types are checked. `this` and what
+        // they point to stay valid during the call. A result belongs to the caller.
+        unsafe {
+            match (id, arguments) {
+                (10, [event]) => {
+                    let event = match update_event(event) {
+                        Ok(event) => event,
+                        Err(status) => return status,
+                    };
+                    let status = server_start(this, event, &mut number);
+                    ((*(*event).vtable).dispatch.unknown.release)(event.cast());
+                    answer = make(VT_I4, number);
+                    status
+                }
+                (11, [get_new_values, strings, topic]) => {
+                    let (Some(topic), Some(mut strings)) = (integer(topic), array(strings)) else {
+                        return DISP_E_TYPEMISMATCH;
+                    };
+                    let get_new_values = match get_new_values.vt {
+                        vt if vt == VT_BOOL | VT_BYREF => get_new_values.data.pointer,
+                        _ => null_mut(),
+                    };
+                    connect_data(
+                        this,
+                        topic,
+                        &mut strings,
+                        get_new_values.cast(),
+                        &mut answer,
+                    )
+                }
+                (12, [count]) => {
+                    if count.vt != VT_I4 | VT_BYREF {
+                        return DISP_E_TYPEMISMATCH;
+                    }
+                    let mut pointer = null_mut();
+                    let status = refresh_data(this, count.data.pointer.cast(), &mut pointer);
+                    if status == S_OK {
+                        answer.vt = VT_ARRAY | VT_VARIANT;
+                        answer.data.pointer = pointer;
+                    }
+                    status
+                }
+                (13, [topic]) => match integer(topic) {
+                    Some(topic) => disconnect_data(this, topic),
+                    None => DISP_E_TYPEMISMATCH,
+                },
+                (14, []) => {
+                    let status = heartbeat(this, &mut number);
+                    answer = make(VT_I4, number);
+                    status
+                }
+                (15, []) => server_terminate(this),
+                (10..=15, _) => DISP_E_BADPARAMCOUNT,
+                _ => DISP_E_MEMBERNOTFOUND,
+            }
+        }
+    });
+    // SAFETY: a non-null pointer has space for the result, which the caller then owns.
+    unsafe {
+        if result.is_null() {
+            VariantClear(&mut answer);
+        } else {
+            result.write(answer);
+        }
+    }
+    status
+}
+
+/// # Safety
+///
+/// The argument must be valid.
+unsafe fn integer(argument: &Variant) -> Option<i32> {
+    // SAFETY: the type says which member is used.
+    unsafe {
+        match argument.vt {
+            VT_I4 => Some(argument.data.scode),
+            vt if vt == VT_I4 | VT_BYREF => Some(*argument.data.pointer.cast()),
+            _ => None,
+        }
+    }
+}
+
+/// # Safety
+///
+/// The argument must be valid.
+unsafe fn array(argument: &Variant) -> Option<*mut c_void> {
+    const ARRAY: u16 = VT_ARRAY | VT_VARIANT;
+    // SAFETY: the type says which member is used.
+    unsafe {
+        match argument.vt {
+            ARRAY => Some(argument.data.pointer),
+            vt if vt == ARRAY | VT_BYREF => Some(*argument.data.pointer.cast()),
+            _ => None,
+        }
+    }
+}
+
+/// Excel's object with a reference that the caller must release.
+///
+/// # Safety
+///
+/// The argument must be valid.
+unsafe fn update_event(argument: &Variant) -> Result<*mut UpdateEvent, Hresult> {
+    // SAFETY: the type says which member is used, and that it is an object if it is not null.
+    unsafe {
+        let object = match argument.vt & !VT_BYREF {
+            VT_DISPATCH | VT_UNKNOWN if argument.vt & VT_BYREF != 0 => {
+                *argument.data.pointer.cast::<*mut c_void>()
+            }
+            VT_DISPATCH | VT_UNKNOWN => argument.data.pointer,
+            _ => return Err(DISP_E_TYPEMISMATCH),
+        };
+        if object.is_null() {
+            return Err(E_POINTER);
+        }
+        let vtable = object.cast::<*const UnknownVtable>().read();
+        let mut event = null_mut();
+        match ((*vtable).query_interface)(object, &IID_UPDATE_EVENT, &mut event) {
+            S_OK => Ok(event.cast()),
+            status => Err(status),
+        }
+    }
 }
 
 /// What exists between `ServerStart` and `ServerTerminate`.
@@ -887,32 +1060,46 @@ pub(super) fn prepare() -> Result<String, XlFailure> {
     Ok(registration.prog_id.clone())
 }
 
-fn key_path(prog_id: &str) -> String {
-    format!("Software\\Classes\\{prog_id}")
+/// The entries of the ProgID and of the class.
+fn key_paths(registration: &Registration) -> [String; 2] {
+    [
+        format!("Software\\Classes\\{}", registration.prog_id),
+        format!("{CLASSES}\\{}", guid_text(registration.class)),
+    ]
 }
 
-/// Tells Windows which class belongs to the ProgID. The entry is volatile: if Excel crashes, it
-/// disappears when the user signs out.
+/// In a 32-bit process, Windows redirects this to the part for 32-bit programs.
+const CLASSES: &str = "Software\\Classes\\CLSID";
+
+/// Excel looks for the ProgID, then for the class, and creates it only if the latter has an entry
+/// for an in-process server. The entry has no content, because Windows uses our class object
+/// and must never load the add-in by itself. The keys are volatile: if Excel crashes, they
+/// disappear when the user signs out.
 fn write_registry(registration: &Registration) -> Result<(), XlFailure> {
-    let path = key_path(&registration.prog_id);
-    if is_foreign(&path) {
+    let [prog_id, class] = key_paths(registration);
+    if is_foreign(&prog_id) {
         return Err(format!(
             "the name {} in the registry belongs to another program",
             registration.prog_id
         )
         .into());
     }
-    write_value(&path, OWNER, &module_path())
-        .and_then(|()| {
-            write_value(
-                &format!("{path}\\CLSID"),
-                "",
-                &guid_text(registration.class),
-            )
-        })
-        .map_err(|status| {
-            format!("cannot register the real-time data server (Windows error {status})").into()
-        })
+    let owner = module_path();
+    let write = || {
+        // A missing parent must not become volatile, or other programs could not use it.
+        create_key(CLASSES, false)?;
+        write_value(&class, OWNER, &owner)?;
+        write_value(&format!("{class}\\InprocServer32"), "", "")?;
+        write_value(&prog_id, OWNER, &owner)?;
+        write_value(
+            &format!("{prog_id}\\CLSID"),
+            "",
+            &guid_text(registration.class),
+        )
+    };
+    write().map_err(|status| {
+        format!("cannot register the real-time data server (Windows error {status})").into()
+    })
 }
 
 fn module_path() -> String {
@@ -944,30 +1131,46 @@ fn is_foreign(path: &str) -> bool {
     exists(&format!("{path}\\CLSID"), "") && !exists(path, OWNER)
 }
 
-fn write_value(path: &str, name: &str, value: &str) -> Result<(), i32> {
-    const VOLATILE: u32 = 1;
+/// Opens or creates a key. The caller must close it.
+fn open_key(path: &str, volatile: bool) -> Result<Handle, i32> {
     const SET_VALUE: u32 = 2;
-    const TEXT: u32 = 1;
-    let (path, name, value) = (wide(path), wide(name), wide(value));
+    let path = wide(path);
     let mut key = null_mut();
-    // SAFETY: all texts are NUL-terminated and live, the size is that of the value, and the key
-    // is closed once.
+    // SAFETY: the path is NUL-terminated, and the result a live local.
     let status = unsafe {
-        let status = RegCreateKeyExW(
+        RegCreateKeyExW(
             CURRENT_USER,
             path.as_ptr(),
             0,
             null(),
-            VOLATILE,
+            u32::from(volatile),
             SET_VALUE,
             null(),
             &mut key,
             null_mut(),
-        );
-        if status != 0 {
-            return Err(status);
-        }
-        let size = (value.len() * 2) as u32;
+        )
+    };
+    match status {
+        0 => Ok(key),
+        status => Err(status),
+    }
+}
+
+fn create_key(path: &str, volatile: bool) -> Result<(), i32> {
+    let key = open_key(path, volatile)?;
+    // SAFETY: the key was just opened.
+    unsafe { RegCloseKey(key) };
+    Ok(())
+}
+
+fn write_value(path: &str, name: &str, value: &str) -> Result<(), i32> {
+    const TEXT: u32 = 1;
+    let key = open_key(path, true)?;
+    let (name, value) = (wide(name), wide(value));
+    let size = (value.len() * 2) as u32;
+    // SAFETY: the texts are NUL-terminated and live, the size is that of the value, and the key
+    // is closed once.
+    let status = unsafe {
         let status = RegSetValueExW(key, name.as_ptr(), 0, TEXT, value.as_ptr().cast(), size);
         RegCloseKey(key);
         status
@@ -981,7 +1184,7 @@ fn write_value(path: &str, name: &str, value: &str) -> Result<(), i32> {
 fn unregister(registration: &Registration) {
     const SYNCHRONIZE: u32 = 0x0010_0000;
     let name = wide(&format!("Local\\xllforge-rtd-{}", registration.prog_id));
-    let path = key_path(&registration.prog_id);
+    let [prog_id, class] = key_paths(registration);
     // SAFETY: the cookie and the handle come from `register` and are used once, on the same
     // thread. The texts are NUL-terminated.
     unsafe {
@@ -991,8 +1194,9 @@ fn unregister(registration: &Registration) {
         if !other.is_null() {
             // Another Excel uses the same entry.
             CloseHandle(other);
-        } else if !is_foreign(&path) {
-            RegDeleteTreeW(CURRENT_USER, wide(&path).as_ptr());
+        } else if !is_foreign(&prog_id) {
+            RegDeleteTreeW(CURRENT_USER, wide(&prog_id).as_ptr());
+            RegDeleteTreeW(CURRENT_USER, wide(&class).as_ptr());
         }
     }
 }
