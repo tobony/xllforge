@@ -92,13 +92,15 @@ try {
         $sheet.Range('A37').Formula2 = '=RTD("xllforge.xllforge",,"tick",5,100)'
         $sheet.Range('F1:G2').FormulaArray = '=R.TICK("array",100)'
         $sheet.Range('A38').Formula2 = '=R.TICK(REPT("t",300),100)'
+        $sheet.Range('B38').Formula2 = '=R.LASTERROR(A38)'
+        $sheet.Range('A39').Formula2 = '=TYPE(REPT("x",256)&"")'
         Start-Sleep -Milliseconds 1500
         $s.App.Calculate()
         for ($i = 1; $i -lt $row; $i++) {
             $text = $sheet.Range("A$i").Text
             Write-Host "  $($sheet.Range("A$i").Formula2) -> $($text.Substring(0, [Math]::Min(20, $text.Length))) | $($sheet.Range("C$i").Text) | $($sheet.Range("B$i").Text)"
         }
-        Show $sheet 'A30', 'B30', 'A31', 'A32', 'A33', 'A36', 'A37', 'F1', 'G2', 'A38'
+        Show $sheet 'A30', 'B30', 'A31', 'A32', 'A33', 'A36', 'A37', 'F1', 'G2', 'A38', 'B38', 'A39'
     }
     Section 'unload' {
         param($s)

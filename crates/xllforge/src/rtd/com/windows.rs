@@ -857,7 +857,12 @@ fn refresh_array(values: Vec<(i32, Value)>) -> *mut c_void {
     };
     let cells = data.cast::<Variant>();
     for (i, (number, value)) in values.into_iter().enumerate() {
-        let number = variant(Ok(XlValue::Int(number)));
+        // Excel ignores numbers of another type.
+        let number = Variant {
+            vt: VT_I4,
+            reserved: [0; 3],
+            data: VariantData { scode: number },
+        };
         // SAFETY: the first dimension varies fastest, so a column has two neighbours. The
         // array was created empty, so nothing is overwritten.
         unsafe {
@@ -1209,18 +1214,6 @@ pub(super) fn close(hub: &Arc<Hub>, timeout: Duration) {
     );
     if let Ok(registration) = &registration {
         unregister(registration);
-    }
-    let event = lock(&ACTIVE).as_ref().map(|active| active.event);
-    if let Some(event) = event {
-        // Excel still has cells with topics. This asks it to let go of the server.
-        // SAFETY: as in `notify`.
-        unsafe {
-            let vtable = &*(*event).vtable;
-            (vtable.dispatch.unknown.add_ref)(event.cast());
-            let result = (vtable.disconnect)(event);
-            trace_call(|| format!("Disconnect -> {result:#x}"));
-            (vtable.dispatch.unknown.release)(event.cast());
-        }
     }
     let threads_ended = hub.wait_for_threads(timeout);
     let objects = OUTSTANDING.load(Ordering::Acquire);
