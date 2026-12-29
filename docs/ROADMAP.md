@@ -2,6 +2,9 @@
 
 ## Deferred
 
+- **Branch protection on `main`.** Decided on 2026-12-29 to turn it on after
+  about another month of development (end of January 2027 or later). Until
+  then changes are pushed directly and CI runs on every push.
 - **Real 32-bit Excel check.** Decided on 2026-12-29 to postpone. Until then
   the x86 build is covered in CI by the export check and the mock host, which
   exercise the stdcall thunks and memory ownership but are not Excel. Do this

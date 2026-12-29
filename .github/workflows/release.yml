@@ -16,7 +16,7 @@ jobs:
       # Secrets cannot be used in `if:`, so expose only whether they exist.
       HAS_CERTIFICATE: ${{ secrets.SIGNING_PFX_BASE64 != '' && secrets.SIGNING_PFX_PASSWORD != '' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust
@@ -53,9 +53,16 @@ jobs:
       - name: Package signed files
         if: env.HAS_CERTIFICATE == 'true'
         run: cargo xtask package --no-build
+      # A list of everything the add-in is built from, in CycloneDX format.
+      - name: SBOM
+        run: |
+          cargo install cargo-cyclonedx --locked --version 0.5.10
+          cargo cyclonedx --manifest-path examples/hello/Cargo.toml --format json --spec-version 1.5 --target x86_64-pc-windows-msvc --override-filename sbom
+          if ($LASTEXITCODE -ne 0) { throw 'SBOM generation failed' }
+          Move-Item examples/hello/sbom.json dist/xllforge-hello.cdx.json -Force
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = @(Get-ChildItem dist -Filter *.zip | ForEach-Object FullName) + 'dist/SHA256SUMS'
+          $files = @(Get-ChildItem dist -Filter *.zip | ForEach-Object FullName) + 'dist/SHA256SUMS' + 'dist/xllforge-hello.cdx.json'
           gh release create $env:GITHUB_REF_NAME $files --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes

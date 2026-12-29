@@ -1,5 +1,8 @@
 # xllforge
 
+[![CI](https://github.com/tobony/xllforge/actions/workflows/ci.yml/badge.svg)](https://github.com/tobony/xllforge/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tobony/xllforge/badge)](https://scorecard.dev/viewer/?uri=github.com/tobony/xllforge)
+
 Build native Excel XLL add-ins in Rust.
 
 xllforge turns Rust functions into worksheet functions for 32-bit and 64-bit
@@ -184,6 +187,7 @@ Notes:
 - [Packaging, signing and releasing](docs/RELEASING.md)
 - [ABI notes](docs/ABI-NOTES.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Security policy](SECURITY.md)
 
 ## License
 
