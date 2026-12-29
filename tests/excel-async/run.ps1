@@ -24,6 +24,7 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\excel-common.ps1')
+. (Join-Path $PSScriptRoot '..\excel-startup.ps1')
 . (Join-Path $PSScriptRoot '..\intellisense-e2e\desktop.ps1')
 
 $ErrValue = -2146826273  # CVErr(2015), #VALUE!
@@ -110,6 +111,8 @@ function Get-Median([double[]]$Values) {
     return $sorted[[int][Math]::Floor($sorted.Count / 2)]
 }
 
+# The section "unload" adds an add-in to Excel's list. Excel writes the list when it exits.
+$registry = Get-ExcelRegistry
 New-Item -ItemType Directory -Path $folder | Out-Null
 try {
     Copy-Item -LiteralPath $CheckDll -Destination $check
@@ -383,6 +386,7 @@ try {
 finally {
     if ($session) { $script:sheet = $null; $script:app = $null; Stop-ExcelSession $session }
     if ($watchdog) { Stop-Process -Id $watchdog.Id -ErrorAction SilentlyContinue }
+    Restore-ExcelRegistry $registry
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($failures) { Write-Host "ASYNC: FAIL ($failures)"; exit 1 }
