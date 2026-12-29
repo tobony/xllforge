@@ -106,11 +106,6 @@ function Test-Unloaded([string]$Path) {
     return -not @($session.Process.Modules | Where-Object { $_.FileName -eq $Path }).Count
 }
 
-function Get-Median([double[]]$Values) {
-    $sorted = @($Values | Sort-Object)
-    return $sorted[[int][Math]::Floor($sorted.Count / 2)]
-}
-
 # The section "unload" adds an add-in to Excel's list. Excel writes the list when it exits.
 $registry = Get-ExcelRegistry
 New-Item -ItemType Directory -Path $folder | Out-Null
@@ -360,14 +355,10 @@ try {
         for ($i = 1; $i -le $MemoryCycles; $i++) {
             $app.CalculateFull()
             if ($i % 5 -eq 0) { [void]$samples.Add((Get-PrivateMB $session)) }
-            if ($i % [Math]::Ceiling($MemoryCycles / 10) -eq 0) {
-                Write-Host "  after $($i): $(Get-PrivateMB $session) MB private, $($session.Process.HandleCount) handles"
-            }
         }
-        $quarter = [int][Math]::Floor($samples.Count / 4)
-        $early = Get-Median $samples.GetRange($quarter, $quarter)
-        $late = Get-Median $samples.GetRange($samples.Count - $quarter, $quarter)
-        Check "$MemoryCycles recalculations of 540 calls" ($late - $early -le 10) "median $early MB in the second quarter, $late MB in the last"
+        # Excel itself adds up to 25 KB with each calculation event; see docs/ASYNC.md.
+        $trend = Test-MemoryTrend $samples
+        Check "$MemoryCycles recalculations of 540 calls" $trend.Ok "$($trend.Details); $($session.Process.HandleCount) handles"
 
         $sheet.Range('B1:C20').Clear() | Out-Null
         $app.ScreenUpdating = $true
@@ -378,9 +369,8 @@ try {
             [void]$app.CalculationState
             [void]$samples.Add((Get-PrivateMB $session))
         }
-        $early = Get-Median $samples.GetRange(10, 10)
-        $late = Get-Median $samples.GetRange(30, 10)
-        Check '40 interrupted recalculations of 500 calls' ($late - $early -le 10) "median $early MB in the second quarter, $late MB in the last"
+        $trend = Test-MemoryTrend $samples
+        Check '40 interrupted recalculations of 500 calls' $trend.Ok $trend.Details
     }
 }
 finally {

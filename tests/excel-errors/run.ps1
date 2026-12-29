@@ -12,8 +12,7 @@ param(
     [Parameter(Mandatory = $true)][string]$XllPath,
     # Failing cells, recalculated this many times.
     [int]$Cells = 20000,
-    [int]$Recalculations = 200,
-    [double]$LimitMB = 10
+    [int]$Recalculations = 400
 )
 
 Set-StrictMode -Version 2.0
@@ -72,11 +71,6 @@ $script:failed = 0
 function Check([string]$Name, [bool]$Ok, $Detail) {
     if (-not $Ok) { $script:failed++ }
     Write-Host ("{0}  {1}  [{2}]" -f $(if ($Ok) { 'PASS' } else { 'FAIL' }), $Name, $Detail)
-}
-
-function Get-Median([double[]]$Values) {
-    $sorted = @($Values | Sort-Object)
-    return $sorted[[int][Math]::Floor($sorted.Count / 2)]
 }
 
 $session = $null
@@ -149,11 +143,9 @@ try {
         if ($i % 5 -eq 0) { [void]$samples.Add((Get-PrivateMB $session)) }
     }
     $ms = [Math]::Round($watch.Elapsed.TotalMilliseconds / $Recalculations, 1)
-    $quarter = [int][Math]::Floor($samples.Count / 4)
-    $early = Get-Median $samples.GetRange($quarter, $quarter)
-    $late = Get-Median $samples.GetRange($samples.Count - $quarter, $quarter)
-    Write-Host "      MB: $($samples -join ' ')"
-    Check 'memory is stable' (($late - $early) -le $LimitMB) "second quarter $early MB, last $late MB, $ms ms per recalculation"
+    # 32 bytes leaked by each failing call would add 180 MB.
+    $trend = Test-MemoryTrend $samples
+    Check 'memory is stable' $trend.Ok "$($trend.Details); $ms ms per recalculation"
     $app.Calculate()
     $rows = $log.Range('A1:E1000').Value2
     $ordered = $true; $right = $true; $distinct = @{}; $newer = $null

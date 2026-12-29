@@ -241,10 +241,8 @@ try {
         Check 'every value is whole' ($wrong -eq 0) "$readings readings, $wrong wrong"
         Check 'and newer than the one before' ($stuck -eq 0) "$stuck of $readings"
         Check 'published from 4 threads' ($rate -gt 10000) ('{0:n0} values per second, and 100 topics at 50 Hz' -f $rate)
-        $quarter = [int][Math]::Floor($samples.Count / 4)
-        $early = Get-Median $samples.GetRange($quarter, $quarter)
-        $late = Get-Median $samples.GetRange($samples.Count - $quarter, $quarter)
-        Check 'memory does not grow' ($late - $early -le 10) "median $early MB in the second quarter, $late MB in the last"
+        $trend = Test-MemoryTrend $samples
+        Check 'memory does not grow' $trend.Ok $trend.Details
     }
 
     Section 'close workbook' {

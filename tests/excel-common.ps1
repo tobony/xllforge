@@ -99,3 +99,43 @@ function Get-PrivateMB($Session) {
     $Session.Process.Refresh()
     return [Math]::Round($Session.Process.PrivateMemorySize64 / 1MB, 1)
 }
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+
+namespace XllForge {
+    public static class Trend {
+        // Theil-Sen: the median of the slopes between all pairs of samples.
+        public static double Slope(double[] y) {
+            var slopes = new List<double>();
+            for (int i = 0; i < y.Length; i++)
+                for (int j = i + 1; j < y.Length; j++)
+                    slopes.Add((y[j] - y[i]) / (j - i));
+            slopes.Sort();
+            int half = slopes.Count / 2;
+            return slopes.Count % 2 == 1 ? slopes[half] : (slopes[half - 1] + slopes[half]) / 2;
+        }
+    }
+}
+'@
+
+# Whether memory keeps growing, from samples taken at equal distances. The first quarter is
+# warm-up. The trend of the rest is robust against the blocks of 11 MB that Excel takes and
+# gives back at any time, which two single readings, or medians of a few, are not.
+#
+# Choose the amount of work so that the smallest leak worth finding adds much more than the limit:
+# one leaked allocation takes at least 32 bytes. docs/TESTING.md has the measured noise.
+function Test-MemoryTrend([double[]]$Samples, [double]$LimitMB = 40) {
+    if ($Samples.Count -lt 40) { throw "$($Samples.Count) samples are too few for a trend" }
+    $settled = [double[]]$Samples[[int][Math]::Floor($Samples.Count / 4)..($Samples.Count - 1)]
+    $growth = [XllForge.Trend]::Slope($settled) * ($settled.Count - 1)
+    $every = [int][Math]::Ceiling($Samples.Count / 40)
+    $shown = for ($i = 0; $i -lt $Samples.Count; $i += $every) { $Samples[$i] }
+    Write-Host "      private MB: $($shown -join ' ')"
+    return @{
+        Ok      = $growth -le $LimitMB
+        Growth  = $growth
+        Details = '{0:+0.0;-0.0;0.0} MB in the last three quarters of the run, limit {1} MB' -f $growth, $LimitMB
+    }
+}

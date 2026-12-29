@@ -3,27 +3,20 @@
     Recalculates matrix functions of the hello add-in many times and checks that
     the memory of Excel stops growing.
 .DESCRIPTION
-    Exit code 0 only if the median private memory of the last quarter of the run is
-    at most -LimitMB above that of the second quarter. One leaked result of the
-    largest formula per recalculation would add more than 100 MB.
+    Exit code 0 only if the private memory shows no trend above 40 MB. One leaked result of
+    the largest formula per recalculation would add more than 300 MB.
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-soak\run.ps1 -XllPath dist\win-x64\xllforge-hello.xll
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$XllPath,
-    [int]$Recalculations = 600,
-    [double]$LimitMB = 10
+    [int]$Recalculations = 600
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\excel-common.ps1')
-
-function Get-Median([double[]]$Values) {
-    $sorted = @($Values | Sort-Object)
-    return $sorted[[int][Math]::Floor($sorted.Count / 2)]
-}
 
 $session = $null
 $sheet = $null
@@ -59,14 +52,11 @@ try {
     for ($i = 1; $i -le $Recalculations; $i++) {
         $session.App.CalculateFull()
         if ($i % 10 -eq 0) { [void]$samples.Add((Get-PrivateMB $session)) }
-        if ($i -eq 1 -or $i % 50 -eq 0) { Write-Host "after $($i): $(Get-PrivateMB $session) MB private" }
     }
-    $quarter = [int][Math]::Floor($samples.Count / 4)
-    $early = Get-Median $samples.GetRange($quarter, $quarter)
-    $late = Get-Median $samples.GetRange($samples.Count - $quarter, $quarter)
+    $trend = Test-MemoryTrend $samples
     $wrong = $sheet.Evaluate('SUM(ABS(XF.SCALE(A1:CV1000,2)-A1:CV1000*2))')
-    Write-Host "median of the second quarter $early MB, of the last quarter $late MB; wrong by $wrong"
-    $ok = (($late - $early) -le $LimitMB) -and ($wrong -eq 0)
+    Write-Host "$($trend.Details); wrong by $wrong"
+    $ok = $trend.Ok -and ($wrong -eq 0)
 }
 finally {
     $sheet = $null; $data = $null
