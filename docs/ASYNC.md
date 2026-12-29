@@ -182,3 +182,18 @@ if no thread can be started. The only exception is a function that outlives `xlA
 
 6000 recalculations of 540 calls each: private memory of Excel was 123 MB in the second quarter
 of the run and 112 MB in the last (medians), with a constant number of handles.
+
+**The event "ended" costs memory and time in Excel itself**, in every recalculation of any workbook
+while an add-in with an asynchronous function is loaded. Measured with an add-in that registers
+an empty handler and nothing else (`tests/excel-probe/memory.ps1 -Events 1`):
+
+| Handler for | Memory for each recalculation | Time for each recalculation of 2000 cells |
+|---|---|---|
+| None | 0 KB | 0.4 ms |
+| "Canceled" | 0 KB | 0.4 ms |
+| "Ended" | 26 KB | 2.4 ms |
+
+The growth ends: after about 20,000 recalculations, private memory stayed near 340 MB up to the
+100,000th, with short peaks up to 940 MB before that. In some workbooks Excel instead takes and
+returns blocks of 11 MB. xllforge allocates nothing in this handler.
+An add-in without an asynchronous function registers no event and is not affected.

@@ -58,6 +58,8 @@ xllforge converts: text is not parsed as a number, and a range larger than one c
 passed to a scalar parameter gives `#VALUE!`. Changing a result from `f64` to
 `Result<f64, XlError>` therefore also changes how the arguments are read.
 
+`Result<f64, _>` costs almost nothing extra, even in many cells; texts and arrays do. See [PERF.md](PERF.md).
+
 The macro recognises `f64`, `XlMatrix` and `xllforge::XlMatrix` by their spelling. An alias
 works, but uses `Q`.
 
@@ -166,7 +168,9 @@ with rustc 1.101. A change in how rustc treats this lint would break the build, 
 the add-in's behaviour.
 
 Calling a generated thunk that takes `Q` or `K%` arguments from a test needs `unsafe`. `examples/hello/tests/thunks.rs`
-shows how to test the thunks of an add-in that forbids it.
+shows how to test the thunks of an add-in that forbids it. Read a result before you call the next thunk
+on the same thread: single values and `K%` blocks are overwritten by the next one. Make arguments with
+`boundary::value`, whose results stay valid until `xlAutoFree12`.
 
 ## Compile errors
 

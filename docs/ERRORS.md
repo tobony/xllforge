@@ -96,4 +96,7 @@ add-in is unloaded. Messages may contain values from the worksheet.
 Entries also go to `OutputDebugStringW` while a debugger or a tool such as DebugView is
 listening. This works without `diagnostics`.
 
+A failing call takes about 3 times as long as one that succeeds, see [PERF.md](PERF.md). Memory stays constant:
+80 million failures in one run of Excel added nothing.
+
 In tests, read the log with `xllforge::errors::recent(1)`.

@@ -36,7 +36,8 @@ cargo xtask mock-test [--release] [--target x64|x86|all]
 ```
 
 This builds the hello add-in and `xll-mock-host`, runs the host and compares its
-output, first without and then with the features `async` and `rtd`. 64-bit Windows runs both targets.
+output, first without and then with the features `async` and `rtd`, then under load from 8
+threads. 64-bit Windows runs both targets.
 
 `xll-mock-host` is a small fake Excel. It exports `MdCallBack12`, loads the XLL,
 calls `xlAutoOpen` and then the functions named on the command line:
@@ -93,11 +94,15 @@ More scripts drive real Excel. They are not part of the regression run:
 |---|---|
 | `tests\excel-soak\run.ps1 -XllPath <xll>` | Recalculates matrix formulas 600 times (`-Recalculations`) and fails if Excel's memory keeps growing |
 | `tests\excel-errors\run.ps1 -XllPath <xll>` | Error log: order after edits, 20,000 failing cells on all threads, memory, renamed workbook, debug output. Close DebugView first |
+| `tests\excel-stress\run.ps1 -XllPath <xll>` | Checks each of 100,000 cells after each of 200 recalculations on all threads, with numbers, errors and texts mixed. Finds results that were overwritten too early |
+| `tests\memory-trend.ps1` | Tests the memory check itself with recorded and artificial series. Needs no Excel |
 | `tests\excel-async\run.ps1` | Asynchronous functions, see below |
 | `tests\excel-rtd\run.ps1` | Real-time data, see below |
 | `tests\install-e2e\run.ps1` | Install and uninstall, see below |
 | `tests\intellisense-e2e\run.ps1` | Argument help with the real Excel-DNA IntelliSense, see below |
 | `tests\excel-perf\run.ps1` | Benchmark, see [PERF.md](PERF.md) |
+| `tests\excel-probe\scalar.ps1` | Measures the parts of a call for one cell and when Excel copies its result, for [PERF.md](PERF.md) and [ABI-NOTES.md](ABI-NOTES.md) |
+| `tests\excel-probe\memory.ps1 -Formula <formula>` | Records Excel's memory over any number of recalculations, with or without an add-in |
 | `tests\excel-probe\fp12.ps1` | Measures how Excel treats `FP12` values, for [ABI-NOTES.md](ABI-NOTES.md). `-InvalidHeaders` crashes the Excel it started |
 | `tests\excel-probe\caller.ps1` | Measures `xlfCaller` and reference arguments, for [ABI-NOTES.md](ABI-NOTES.md) |
 | `tests\excel-probe\async.ps1` | Measures asynchronous functions, events and interrupts, for [ASYNC.md](ASYNC.md). Uses the keyboard. The section `never` hangs its Excel on purpose, which is killed 7 minutes after the start |
@@ -105,8 +110,29 @@ More scripts drive real Excel. They are not part of the regression run:
 | `tests\excel-probe\startup.ps1 -XllPath <xll>` | Measures how Excel stores and reads its list of add-ins |
 | `tests\excel-probe\blocked.ps1 -XllPath <xll>` | Shows how Excel treats a downloaded XLL |
 
-The benchmark, `excel-async`, `excel-rtd` and the `fp12`, `caller`, `async` and `rtd` probes need an example DLL built first; the head of each script has the command.
+The benchmark, `excel-async`, `excel-rtd` and the `scalar`, `fp12`, `caller`, `async` and `rtd` probes need an example DLL built first; the head of each script has the command.
 All scripts share `tests\excel-common.ps1`, which starts and closes Excel.
+
+### Memory checks
+
+`excel-soak`, `excel-errors`, `excel-async` and `excel-rtd` share `Test-MemoryTrend` of
+`tests\excel-common.ps1`. It drops the first quarter of the samples and takes the median of the slopes between
+all pairs of the others (Theil-Sen). The test fails if this trend adds more than 40 MB in the rest of the run.
+
+Earlier versions compared the medians of two quarters with a limit of 10 MB. In `excel-errors` this failed in 3
+of 24 runs without any leak: with the calculation event of the feature `async`, Excel takes and returns blocks
+of 11.3 MB (see [ASYNC.md](ASYNC.md#memory)), and one block was enough. Evidence:
+
+- The same test without the optional features: 102 MB from the first to the last of 4000 recalculations, with
+  80 million failures. With an empty event handler added, the blocks are back.
+- Over the 24 recorded runs, the trend was between -29 and +13 MB. With an artificial leak of 32 bytes for each call, the
+  smallest allocation there is, it was at least +60 MB. The test now runs twice as long, which doubles the
+  effect of a leak.
+- An add-in that really leaks 16 bytes for each failure fails with +197 MB.
+- Afterwards, 24 of 24 runs passed, with trends between -4 and +10 MB.
+
+So a new memory check needs enough work: the smallest leak worth finding must add far more than the limit.
+A single step, however large, is not a trend and does not fail the test.
 
 ## Asynchronous functions
 

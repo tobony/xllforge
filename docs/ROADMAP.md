@@ -54,6 +54,17 @@ Decided on 2026-12-29: implement in this order, one at a time. Mark each item
    x86, a unit test calls the server through COM like Excel does; not verified in 32-bit Excel.
    Original plan: Push live updates into cells through Excel's RTD mechanism.
 
+## Follow-ups
+
+- **Done (2026-12-29): fast single `Q` results.** `Result<f64, _>` filled down is 8 times as fast on 8
+  threads and 4 times on one. See [PERF.md](PERF.md); verified in 64-bit Excel, x86 with the mock host only.
+- **Done (2026-12-29): reliable memory checks.** The error log does not leak; the test was wrong. See
+  [TESTING.md](TESTING.md#memory-checks).
+- **Open: the event "calculation ended".** With an asynchronous function in the add-in, Excel spends 2 ms and
+  up to 26 KB more on every recalculation. See [ASYNC.md](ASYNC.md#memory).
+- **Open: single texts** still need the slow call of `xlAutoFree12`. A buffer for each thread, like for
+  `K%`, would avoid it.
+
 ## Out of scope
 
 Ribbon and task panes, object handles. See [DESIGN.md](DESIGN.md).

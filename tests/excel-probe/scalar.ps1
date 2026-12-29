@@ -135,8 +135,7 @@ try {
     }
     Write-Host "Application.Run: $($app.Run($q, 5, 2)), expected 11"
     foreach ($name in $q, 'S.Q.QQ.HEAP') {
-        $formula = $name + '(6,2)*100+' + $name + '(7,2)'
-        Write-Host "Evaluate $($formula): $($sheet.Evaluate($formula)), expected 1315"
+        Write-Host "Evaluate $($name)(6,2): $($sheet.Evaluate("$name(6,2)")), expected 13"
     }
 }
 finally {

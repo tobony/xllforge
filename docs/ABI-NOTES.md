@@ -56,11 +56,41 @@ targets. They also run on 64-bit Linux, but not on 32-bit Linux, where `f64` has
 
 ## Memory ownership
 
-- Results are allocated by Rust and marked `xlbitDLLFree`; `xlAutoFree12` frees them.
+- Texts and arrays are allocated by Rust and marked `xlbitDLLFree`; `xlAutoFree12` frees them.
+- Other `Q` results are in memory of the calculation thread and are not freed; see below.
 - Results of calls *into* Excel are always passed to `xlFree` after a successful
   call. Excel does not mark them: `xlbitXLFree` is a bit the add-in sets when it
   returns Excel-allocated memory from a function. Based on SDK documentation;
   UNVERIFIED in Excel.
+
+## Single `Q` results
+
+**Status: measured in 64-bit Excel 2021 (16.0.20326) on 2026-12-29. 32-bit Excel not measured**, x86
+only with the mock host. Reproduce with `tests/excel-probe/scalar.ps1`, which loads
+`crates/xllforge/examples/scalar_probe.rs`.
+
+A number, boolean, error or empty value is returned in a slot that each thread overwrites with its
+next result. This needs Excel to copy a result before it calls the thread's next function.
+
+**Documentation.** [Memory management][sdk-memory] says that Excel copies the value out of a returned
+`XLOPER12` before it has it freed, and shows a `static` one as correct except for thread safety.
+[xlAutoFree12][sdk-free] is called on the thread that called the function, and before that thread
+evaluates another cell. So the copy is finished by then. For thread safety, the documentation
+[recommends][sdk-threads] thread-local memory in place of static variables.
+
+[sdk-memory]: https://learn.microsoft.com/en-us/office/client-developer/excel/memory-management-in-excel
+[sdk-free]: https://learn.microsoft.com/en-us/office/client-developer/excel/xlautofree-xlautofree12
+[sdk-threads]: https://learn.microsoft.com/en-us/office/client-developer/excel/multithreaded-recalculation-in-excel
+
+| Question | Result |
+|---|---|
+| `f(a)*100+f(b)`, three calls in `SUM` or `CONCAT`, `LET`, `IF`, `CHOOSE`, three nested levels | Right, and the same as with results on the heap |
+| Is a nested result passed on in the add-in's memory? | No, the outer function gets a copy in Excel's memory |
+| `Application.Run` | Right |
+| Which thread calls `xlAutoFree12` for 100,000 results on 8 threads? | Always the one that returned the result |
+| Mixed numbers, errors, texts, nested and combined calls in 100,000 cells on 8 threads, inputs changed each time | 30 million results in 300 recalculations, none wrong (`tests/excel-stress/run.ps1`) |
+
+`Worksheet.Evaluate` called the probe's counting function twice, so use `Application.Run` to count calls.
 
 ## `FP12` arrays (type `K%`)
 

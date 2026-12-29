@@ -102,11 +102,19 @@ xllforge::addin! {
   `i32`, `String`, `Option<T>` (missing/nil -> `None`), `Vec<f64>`,
   `Vec<Vec<f64>>`, `XlMatrix`, `XlValue`, `Result<T, XlError>`. As a result,
   `Result<T, E>` works for every `E: Into<XlFailure>`.
-- Returning `Q`: the boundary allocates the result XLOPER12 (and its
-  string/array payload) on the heap, sets `xlbitDLLFree`, and `xlAutoFree12`
-  reconstructs and drops it. `Q` results never use a static or per-thread buffer.
-- Returning `K%`: Excel has no way to give an `FP12` back, so this is the only
-  place with a per-thread return buffer (`src/fp12.rs`). A result is copied into
+- Returning `Q` with a payload (text or array): the boundary allocates the result XLOPER12
+  and its payload on the heap, sets `xlbitDLLFree`, and `xlAutoFree12`
+  reconstructs and drops it.
+- Returning `Q` without a payload (number, boolean, error, empty): `boundary::Function` writes the
+  XLOPER12 to a per-thread slot (`raw::into_result`) and does not set `xlbitDLLFree`, because
+  Excel's call of `xlAutoFree12` takes 3 times as long as the call of the function
+  (`docs/PERF.md`). The slot is written last, after the user's function, so a nested call
+  cannot overwrite it. `xlAutoFree12` ignores values without the bit. Never return memory with a
+  payload this way, and never a `static`: threads would share it.
+- The free function `boundary::value` still allocates every result. Its results may be kept side
+  by side, for example as arguments in tests.
+- Returning `K%`: Excel has no way to give an `FP12` back, so this uses
+  a per-thread return buffer as well (`src/fp12.rs`). A result is copied into
   the buffer of the current thread and stays valid until that thread returns its
   next `K%` result. Arguments are copied before the user's function runs, so
   nothing reads the buffer while it is overwritten. Each thread keeps its last

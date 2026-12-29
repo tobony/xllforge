@@ -153,6 +153,7 @@ Notes:
 - `#[xl_fn(broadcast)]` on a function of `f64` lets it accept whole ranges:
   `=MY.RATIO(A1:A1000,B1:B1000)` is one call that spills 1000 results, with errors
   only in the cells concerned. See [docs/PERF.md](docs/PERF.md) for the gain.
+- `Result<f64, _>` can be filled down almost as fast as `f64`, so return errors.
 - A cell shows only `#NUM!`. To say why, return `XlFailure::new(XlError::Num, "...")` and add
   `diagnostics: "MY"` to `addin!`. Users then get `=MY.LASTERROR(B3)` and `=MY.ERRORS()`.
   See [docs/ERRORS.md](docs/ERRORS.md).
