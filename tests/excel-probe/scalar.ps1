@@ -12,7 +12,8 @@ param(
     [string]$Dll = 'target\x86_64-pc-windows-msvc\release\examples\scalar_probe.dll',
     [int]$Rows = 1000,
     [int]$Columns = 100,
-    [int]$Runs = 25
+    [int]$Runs = 25,
+    [switch]$CopiesOnly
 )
 
 Set-StrictMode -Version 2.0
@@ -49,7 +50,8 @@ try {
     $all = $mtc.ThreadCount
     Write-Host "$($Rows * $Columns) cells, median ms of $Runs full recalculations, $all or 1 threads"
     $times = @{}
-    foreach ($round in 1..5) {
+    $rounds = if ($CopiesOnly) { @() } else { 1..5 }
+    foreach ($round in $rounds) {
         foreach ($variant in $variants) {
             $name, $right = $variant
             $filled.Formula2 = if ($name -eq 'Excel') { '=A1*2+1' } else { "=$name(A1,2)" }
@@ -70,7 +72,7 @@ try {
             }
         }
     }
-    $table = foreach ($variant in $variants) {
+    $table = foreach ($variant in $(if (-not $CopiesOnly) { $variants })) {
         $row = [ordered]@{ Function = $variant[0] }
         foreach ($threads in $all, 1) {
             $sorted = @($times["$($variant[0])/$threads"] | Sort-Object)
@@ -91,14 +93,16 @@ try {
     }
     foreach ($name in 'S.Q.BB.CALLBACK', 'S.Q.BB.HEAP') {
         $filled.Formula2 = "=$name(A1,2)"
-        [void]$sheet.Evaluate('S.COUNT(1)')
+        # Not Evaluate, which calls a function twice.
+        [void]$app.Run('S.COUNT', 1)
         $app.CalculateFull()
-        Write-Host "$name xlAutoFree12: $($sheet.Evaluate('S.COUNT(0)'))"
+        Write-Host "$name xlAutoFree12: $($app.Run('S.COUNT', 0))"
     }
     [void]$filled.Clear()
 
     Write-Host '--- when a result is copied: each call overwrites the previous result of its thread'
     $sheet.Range('A1').Value2 = 1; $sheet.Range('A2').Value2 = 2; $sheet.Range('A3').Value2 = 3
+    # The same formulas with results on the heap show what Excel does by itself.
     $f = 'S.Q.BB.SLOT'; $q = 'S.Q.QQ.SLOT'
     # f(x) = 2x + 1 with k = 2
     $cases = @(
@@ -109,8 +113,10 @@ try {
         @("=$q($q($q(A1,2),$q(A2,2)),$q(A3,2))", 113),
         @("=LET(a,$q(A1,2),b,$q(A2,2),a*100+b)", 305),
         @("=IF($q(A1,2)=3,$q(A2,2),$q(A3,2))*10+$q(A1,2)", 53),
-        @("=SUM($f(A1:A3,2)*{100;10;1})", 357),
-        @("=SUM(MAP(A1:A3,LAMBDA(x,$q(x,2)))*{100;10;1})", 357),
+        @("=SUM($f(A1:A3,2)*{100;10;1})", 'control'),
+        @("=SUM($f(+A1:A3,2)*{100;10;1})", 'control'),
+        @("=SUM($f({1;2;3},2)*{100;10;1})", 'control'),
+        @("=SUM($q(@A1:A3,2)*{100;10;1})", 'control'),
         @("=CONCAT($q(A1,2),$q(A2,2),$q(A3,2))", '357'),
         @("=CHOOSE({1,2,3},$q(A1,2),$q(A2,2),$q(A3,2))", 3),
         @("=S.WHERE($q(A1,2),$q(A2,2))", '3 excel, 5 excel'),
@@ -120,11 +126,18 @@ try {
     foreach ($case in $cases) {
         $cell.Formula2 = $case[0]
         $app.CalculateFull()
-        $ok = if ("$($cell.Value2)" -ceq "$($case[1])") { 'ok   ' } else { 'WRONG' }
-        Write-Host "$ok $($case[0]) gives $($cell.Value2), expected $($case[1])"
+        $got = "$($cell.Value2)"
+        $cell.Formula2 = $case[0].Replace('.SLOT', '.HEAP')
+        $app.CalculateFull()
+        $control = "$($cell.Value2)"
+        $ok = if ($got -ceq $control -and $case[1] -in 'control', $got) { 'ok   ' } else { 'WRONG' }
+        Write-Host "$ok $($case[0]) gives $got, on the heap $control, expected $($case[1])"
     }
-    $run = $app.Run($q, 5, 2)
-    Write-Host "Application.Run: $run, expected 11; Evaluate: $($sheet.Evaluate("$q(6,2)*100+$q(7,2)")), expected 1315"
+    Write-Host "Application.Run: $($app.Run($q, 5, 2)), expected 11"
+    foreach ($name in $q, 'S.Q.QQ.HEAP') {
+        $formula = $name + '(6,2)*100+' + $name + '(7,2)'
+        Write-Host "Evaluate $($formula): $($sheet.Evaluate($formula)), expected 1315"
+    }
 }
 finally {
     foreach ($name in 'app', 'sheet', 'book', 'data', 'filled', 'mtc', 'cell') { Set-Variable $name $null }
