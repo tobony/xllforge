@@ -9,8 +9,8 @@ use std::process::{Command, ExitCode};
 use cargo_xllforge::{describe, read, write, Args, Context, Project, Result, Target, COMMANDS};
 
 const MOCK_TEST: &str = "  mock-test [--release] [--target x64|x86|all]
-      Run the hello add-in in xll-mock-host, with and without asynchronous
-      functions (Windows only)";
+      Run the hello add-in in xll-mock-host, with and without its optional
+      features (Windows only)";
 
 const HELLO: &str = "xllforge-hello";
 
@@ -66,8 +66,8 @@ fn run_mock_tests(dir: &Path, targets: &[Target], release: bool) -> Result {
     let dll_name = project.package(Some(HELLO), dir)?.dll_name()?;
     // The configuration that users get is built last and stays in the target directory.
     let mut failed = 0;
-    for with_async in [false, true] {
-        failed += run_configuration(&project, &dll_name, targets, release, with_async)?;
+    for with_features in [false, true] {
+        failed += run_configuration(&project, &dll_name, targets, release, with_features)?;
     }
     match failed {
         0 => Ok(()),
@@ -81,9 +81,9 @@ fn run_configuration(
     dll_name: &str,
     targets: &[Target],
     release: bool,
-    with_async: bool,
+    with_features: bool,
 ) -> Result<usize> {
-    let options: &[&str] = match with_async {
+    let options: &[&str] = match with_features {
         true => &[],
         false => &["--no-default-features"],
     };
@@ -119,10 +119,10 @@ fn run_configuration(
             Ok::<_, String>((stdout, stderr, exit))
         };
         let (stdout, stderr, exit) = run(&mock_test::arguments())?;
-        let mut checks = mock_test::check(&stdout, with_async);
+        let mut checks = mock_test::check(&stdout, with_features);
         checks.push(exit);
         let mut all_output = format!("--- stdout\n{stdout}\n--- stderr\n{stderr}");
-        for scenario in mock_test::SCENARIOS.iter().filter(|_| with_async) {
+        for scenario in mock_test::SCENARIOS.iter().filter(|_| with_features) {
             let start = std::time::Instant::now();
             let (stdout, stderr, mut exit) = run(scenario.arguments)?;
             checks.push(scenario.check(&stdout, start.elapsed()));
@@ -139,7 +139,11 @@ fn run_configuration(
             });
         }
 
-        let configuration = if with_async { "async" } else { "no async" };
+        let configuration = if with_features {
+            "all features"
+        } else {
+            "no features"
+        };
         println!("\nmock-test {} ({configuration})", target.triple());
         for check in &checks {
             let verdict = if check.passed() { "PASS" } else { "FAIL" };

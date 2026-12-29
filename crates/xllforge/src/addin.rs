@@ -174,6 +174,7 @@ macro_rules! __rtd_configure {
 ///   asynchronous functions, up to 256, and of the calls that can wait for one. Both need the
 ///   feature `async`.
 /// - `rtd: [PRICES]` lists the sources of real-time data, which need the feature `rtd`.
+///   It can have a `#[cfg(...)]` attribute.
 ///
 /// ```
 /// # use xllforge::FunctionSpec;
@@ -249,7 +250,7 @@ macro_rules! addin {
         $(, error_log: $capacity:expr)?
         $(, async_workers: $workers:expr)?
         $(, async_queue: $queue:expr)?
-        $(, rtd: [$($sources:tt)*])?
+        $(, $(#[$rtd_attr:meta])* rtd: [$($sources:tt)*])?
         $(,)?
     ) => {
         $($crate::addin! { @diagnostics $prefix })?
@@ -260,7 +261,7 @@ macro_rules! addin {
             fn xlAutoOpen() -> i32 {
                 $($crate::errors::set_capacity($capacity);)?
                 $crate::addin!(@async_options $($workers)?; $($queue)?);
-                $($crate::__rtd_configure!($($sources)*);)?
+                $($(#[$rtd_attr])* $crate::__rtd_configure!($($sources)*);)?
                 $crate::addin::auto_open(|| {
                     ::std::vec![$($specs)*]
                         .into_iter()

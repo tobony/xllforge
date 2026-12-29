@@ -117,6 +117,11 @@ impl Hub {
         })
     }
 
+    /// Without sources, it only stands in for the hub of an add-in that was closed.
+    pub fn is_closed(&self) -> bool {
+        self.sources.is_empty()
+    }
+
     pub fn has_source(&self, name: &str) -> bool {
         self.sources.iter().any(|s| s.name == name)
     }
@@ -186,6 +191,32 @@ impl Hub {
         }
     }
 
+    /// The numbers and texts of all topics.
+    pub fn topics(&self) -> Vec<(i32, Vec<String>)> {
+        let state = lock(&self.state);
+        let topics = state.topics.iter();
+        topics
+            .map(|(number, live)| (*number, live.topic.strings.clone()))
+            .collect()
+    }
+
+    /// Takes over topics that Excel has connected before, when there was another hub.
+    pub fn adopt(self: &Arc<Self>, topics: Vec<(i32, Vec<String>)>) {
+        for (number, strings) in topics {
+            let _ = self.connect(number, strings);
+            let topic = lock(&self.state)
+                .topics
+                .get(&number)
+                .map(|live| Arc::clone(&live.topic));
+            if let Some(topic) = topic {
+                // Excel still shows the value from before.
+                if !std::mem::replace(&mut lock(&topic.data).dirty, true) {
+                    self.add_change(topic);
+                }
+            }
+        }
+    }
+
     pub fn disconnect_all(&self) {
         let state = std::mem::take(&mut *lock(&self.state));
         // First all of them, so that their threads end at the same time.
@@ -207,8 +238,12 @@ impl Hub {
             }
             data.dirty = true;
         }
+        self.add_change(Arc::clone(topic));
+    }
+
+    fn add_change(&self, topic: Arc<Topic>) {
         let mut state = lock(&self.state);
-        state.dirty.push(Arc::clone(topic));
+        state.dirty.push(topic);
         if !state.notified {
             // If it fails, the next change tries again.
             state.notified = (self.post)();
@@ -230,8 +265,8 @@ impl Hub {
         let fetch = |topic: Arc<Topic>| {
             let mut data = lock(&topic.data);
             data.dirty = false;
-            let value = data.value.clone().filter(|_| data.connected)?;
-            Some((topic.number, value))
+            let value = || data.value.clone().unwrap_or_else(|| Err(waiting()));
+            data.connected.then(|| (topic.number, value()))
         };
         dirty.into_iter().filter_map(fetch).collect()
     }

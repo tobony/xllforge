@@ -3,8 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Mutex;
 
 use xllforge_sys as sys;
 
@@ -1033,7 +1032,7 @@ fn register(package: &str) -> Result<Registration, &'static str> {
         class,
         cookie,
         in_use,
-        module: sys::ModuleReference::new(),
+        module: lock(&KEPT).take().or_else(sys::ModuleReference::new),
     };
     // Tried again, and reported, when a cell needs it.
     let _ = write_registry(&registration);
@@ -1206,25 +1205,35 @@ fn unregister(registration: &Registration) {
     }
 }
 
-pub(super) fn close(hub: &Arc<Hub>, timeout: Duration) {
-    hub.disconnect_all();
+pub(super) fn is_started() -> bool {
+    lock(&ACTIVE).is_some()
+}
+
+/// The reference to the DLL that `close` could not give back.
+static KEPT: Mutex<Option<sys::ModuleReference>> = Mutex::new(None);
+
+pub(super) fn close(threads_ended: bool) {
     let registration = std::mem::replace(
         &mut *lock(&REGISTRATION),
         Err("the real-time data server is closed"),
     );
-    if let Ok(registration) = &registration {
-        unregister(registration);
-    }
-    let threads_ended = hub.wait_for_threads(timeout);
+    let Ok(registration) = registration else {
+        return;
+    };
+    unregister(&registration);
     let objects = OUTSTANDING.load(Ordering::Acquire);
     trace_call(|| format!("closed, threads ended: {threads_ended}, objects: {objects}"));
-    if threads_ended && objects == 0 && lock(&ACTIVE).is_none() {
-        if let Some(module) = registration.ok().and_then(|r| r.module) {
+    if threads_ended && objects == 0 && !is_started() {
+        if let Some(module) = registration.module {
             // SAFETY: Excel has its own reference while it calls xlAutoClose. No thread,
             // window or object needs the code any more.
             unsafe { module.release() };
         }
     } else {
+        *lock(&KEPT) = registration.module;
         sys::debug_output("xllforge: real-time data is still in use; the add-in stays in memory");
     }
 }
+
+#[cfg(test)]
+mod tests;

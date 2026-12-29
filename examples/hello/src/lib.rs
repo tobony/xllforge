@@ -165,15 +165,59 @@ fn slow_add(
     Ok(a + b)
 }
 
+#[cfg(feature = "rtd")]
+use xllforge::rtd::{Publisher, RtdSource, Subscription};
+
+// Real-time data. All cells with the same interval share one topic, and so one thread.
+#[cfg(feature = "rtd")]
+static TICK: RtdSource = RtdSource::new("tick", start_ticking);
+
+/// Excel needs a topic that no other cell uses yet.
+#[cfg(feature = "rtd")]
+fn start_ticking(topic: &[String], publisher: Publisher) -> Result<Subscription, XlFailure> {
+    let milliseconds: u64 = topic[0]
+        .parse()
+        .map_err(|_| "the interval is not a number")?;
+    let interval = std::time::Duration::from_millis(milliseconds);
+    publisher.set(0);
+    publisher.spawn(move |publisher| {
+        let mut count = 0.0;
+        // Ends when the last cell with this topic is gone.
+        while !publisher.wait(interval) {
+            count += 1.0;
+            publisher.set(count);
+        }
+    })
+}
+
+#[cfg(feature = "rtd")]
+#[xl_fn(
+    name = "XF.TICK",
+    category = "xllforge",
+    help = "Counts up by itself, without recalculation",
+    args(milliseconds = "Time between two numbers, 10 to 60000")
+)]
+fn tick(milliseconds: i32) -> Result<xllforge::XlValue, XlFailure> {
+    if !(10..=60_000).contains(&milliseconds) {
+        let message = format!("cannot count every {milliseconds} ms, only 10 to 60000");
+        return Err(XlFailure::new(XlError::Num, message));
+    }
+    TICK.value(&[&milliseconds.to_string()])
+}
+
 xllforge::addin! {
     name: "xllforge hello",
     functions: [
         add, hello, safediv, sum, seq, default, panic_demo, msum, scale, ratio, head,
         #[cfg(feature = "async")]
         slow_add,
+        #[cfg(feature = "rtd")]
+        tick,
     ],
     // Adds XF.LASTERROR and XF.ERRORS.
     diagnostics: "XF",
+    #[cfg(feature = "rtd")]
+    rtd: [TICK],
 }
 
 #[cfg(test)]
@@ -240,6 +284,17 @@ mod tests {
                     .arg_help("Pressure in MPa, 0 to 100"),
             ]
         );
+    }
+
+    #[cfg(feature = "rtd")]
+    #[test]
+    fn tick_is_an_ordinary_function() {
+        // Excel offers no real-time data to thread-safe functions.
+        let types = <tick as XlFunction>::spec().type_text("QQ");
+        assert_eq!(<tick as XlFunction>::spec(), types);
+        assert_eq!(tick(5).unwrap_err().error(), XlError::Num);
+        // Without Excel there is a message instead of a value.
+        assert!(tick(500).unwrap_err().message().contains("real-time data"));
     }
 
     #[cfg(feature = "async")]

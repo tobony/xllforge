@@ -58,6 +58,8 @@ use hub::{Hub, Topic};
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Excel passes at most 253 texts to a server, and the first is the name of the source.
 pub const MAX_TOPIC_TEXTS: usize = 252;
+/// The longest text in a topic that Excel accepts, in UTF-16 units.
+pub const MAX_TOPIC_UNITS: usize = 255;
 
 type Connect = fn(&[String], Publisher) -> Result<Subscription, XlFailure>;
 
@@ -99,6 +101,12 @@ impl RtdSource {
         }
         if topic.len() > MAX_TOPIC_TEXTS {
             return refuse("too many texts in a real-time data topic");
+        }
+        if topic
+            .iter()
+            .any(|s| s.encode_utf16().count() > MAX_TOPIC_UNITS)
+        {
+            return refuse("a text in a real-time data topic is longer than 255 characters");
         }
         let Some(hub) = current() else {
             return refuse("the add-in has no real-time data; list the source under rtd in addin!");
@@ -273,20 +281,40 @@ pub(crate) fn open() {
         return;
     };
     // Excel may open an add-in twice without closing it.
-    if lock(&CURRENT).is_some() {
+    let old = current();
+    if sources.is_empty() || old.as_ref().is_some_and(|hub| !hub.is_closed()) {
         return;
     }
     *lock(&MAIN) = Some(std::thread::current().id());
-    *lock(&CURRENT) = Some(Hub::new(sources, com::post));
+    let hub = Hub::new(sources, com::post);
+    *lock(&CURRENT) = Some(Arc::clone(&hub));
     com::open(package);
+    // Excel does not connect topics again that it has kept while the add-in was closed.
+    if let Some(old) = old {
+        let topics = old.topics();
+        old.disconnect_all();
+        hub.adopt(topics);
+    }
 }
 
 /// Part of `xlAutoClose`: ends all sources and gives everything back to Windows.
 pub(crate) fn close() {
-    let Some(hub) = lock(&CURRENT).take() else {
+    let Some(hub) = current().filter(|hub| !hub.is_closed()) else {
         return;
     };
-    com::close(&hub, CLOSE_TIMEOUT);
+    let topics = hub.topics();
+    // From here on, publishing has no effect.
+    hub.disconnect_all();
+    let closed = Hub::new(Vec::new(), com::post);
+    if com::is_started() {
+        // Excel keeps the server until the cells are calculated again. Until then they would show
+        // the last values as if nothing had happened, so it is told that they have changed.
+        *lock(&CURRENT) = Some(Arc::clone(&closed));
+        closed.adopt(topics);
+    } else {
+        *lock(&CURRENT) = None;
+    }
+    com::close(hub.wait_for_threads(CLOSE_TIMEOUT));
 }
 
 static TRACE: OnceLock<fn(&str)> = OnceLock::new();

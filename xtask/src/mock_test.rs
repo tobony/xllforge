@@ -49,15 +49,16 @@ const REGISTRATIONS: &[(&str, &str)] = &[
     ("XF.ERRORS", r#"{"event":"register","procedure":"xllforge_errors","type_text":"QQ!","function":"XF.ERRORS","args":"[count]","category":"xllforge hello","help":"Lists the latest errors of this add-in: time, function, cell, error, message","arg_help":["Number of rows, 20 if omitted  "]}"#),
 ];
 
-/// Only in the build with asynchronous functions.
+/// Only in the build with the optional features `async` and `rtd`.
 #[rustfmt::skip]
-const ASYNC_LINES: &[&str] = &[
+const FEATURE_LINES: &[&str] = &[
     r#"{"event":"register","procedure":"xf_slowadd","type_text":">QQQX$","function":"XF.SLOWADD","args":"a,b,milliseconds","category":"xllforge","help":"Adds two numbers after a while, without blocking Excel","arg_help":["","","Time to wait, 0 to 60000  "]}"#,
+    r#"{"event":"register","procedure":"xf_tick","type_text":"QQ","function":"XF.TICK","args":"milliseconds","category":"xllforge","help":"Counts up by itself, without recalculation","arg_help":["Time between two numbers, 10 to 60000  "]}"#,
     r#"{"event":"register_event","procedure":"xllforge_calculation_canceled","number":2}"#,
     r#"{"event":"register_event","procedure":"xllforge_calculation_ended","number":1}"#,
 ];
 
-/// A run of the host with asynchronous calls. Results come in any order, so the events
+/// A run of the host with the optional features. Results come in any order, so the events
 /// are compared after sorting. Those for loading and registration are left out.
 pub struct Scenario {
     pub name: &'static str,
@@ -97,6 +98,16 @@ pub const SCENARIOS: &[Scenario] = &[
             r##"{"event":"async","function":"XF.SLOWADD","cell":"A5","result":{"err":"#N/A"}}"##,
             r#"{"event":"call","function":"XF.LASTERROR","result":{"str":"XF.SLOWADD, [Mock]Sheet1!A3: cannot wait -1 ms, only 0 to 60000"}}"#,
             r#"{"event":"call","function":"XF.LASTERROR","result":{"str":"XF.SLOWADD, [Mock]Sheet1!A4: argument a: cannot use the text \"x\""}}"#,
+            CLOSED, UNLOADED, NO_LEAKS,
+        ],
+    },
+    // The host has no COM, so there is a message instead of a value, and nothing is registered.
+    Scenario {
+        name: "real-time data without COM",
+        arguments: &["--call", "XF.TICK", "100", "--call", "XF.LASTERROR", "ref:A1", "--close"],
+        events: &[
+            r##"{"event":"call","function":"XF.TICK","result":{"err":"#VALUE!"}}"##,
+            r#"{"event":"call","function":"XF.LASTERROR","result":{"str":"XF.TICK, [Mock]Sheet1!A1: COM is not available"}}"#,
             CLOSED, UNLOADED, NO_LEAKS,
         ],
     },
@@ -211,7 +222,7 @@ fn hide_variable(line: &str) -> String {
 
 /// Compares the output of the mock host with the expectations. The host writes
 /// one canonical form, so comparing the text compares the JSON.
-pub fn check(output: &str, with_async: bool) -> Vec<Check> {
+pub fn check(output: &str, with_features: bool) -> Vec<Check> {
     let lines: Vec<&str> = output.lines().map(str::trim).collect();
     let event = |name: &str| format!("{{\"event\":\"{name}\"");
     let find = |name: &str| {
@@ -236,11 +247,11 @@ pub fn check(output: &str, with_async: bool) -> Vec<Check> {
         };
         add(&format!("register {function}"), want, got);
     }
-    for (i, line) in ASYNC_LINES.iter().enumerate() {
-        let name = format!("asynchronous registration {}", i + 1);
+    for (i, line) in FEATURE_LINES.iter().enumerate() {
+        let name = format!("registration of a feature {}", i + 1);
         add(
             &name,
-            &with_async.to_string(),
+            &with_features.to_string(),
             lines.contains(line).to_string(),
         );
     }
@@ -285,7 +296,7 @@ mod tests {
 
     fn good_output() -> String {
         let mut out = String::new();
-        for line in ASYNC_LINES {
+        for line in FEATURE_LINES {
             out += &format!("{line}\r\n");
         }
         for (_, line) in REGISTRATIONS {

@@ -186,6 +186,29 @@ fn the_same_topic_under_two_numbers() {
 }
 
 #[test]
+fn topics_survive_closing_and_opening() {
+    let _test = start_test();
+    let old = hub();
+    let _ = old.connect(7, strings(&["now", "a"]));
+    let _ = old.connect(8, strings(&["test"]));
+    let topics = old.topics();
+    old.disconnect_all();
+    assert_eq!(DROPPED.load(Ordering::SeqCst), 2);
+
+    // Nobody produces values any more, and Excel hears about it.
+    let closed = Hub::new(Vec::new(), || true);
+    closed.adopt(topics);
+    assert!(closed.is_closed() && closed.has_news());
+    let values = closed.refresh();
+    assert!(values.len() == 2 && values.iter().all(|(_, value)| value.is_err()));
+    closed.disconnect(8);
+
+    let new = hub();
+    new.adopt(closed.topics());
+    assert_eq!(new.refresh(), [(7, Ok(XlValue::Str("a".into())))]);
+}
+
+#[test]
 fn threads_end_with_their_topics() {
     let _test = start_test();
     let hub = hub();

@@ -8,10 +8,8 @@
 
 use std::ffi::c_void;
 use std::mem::{align_of, offset_of, size_of};
-use std::sync::Arc;
-use std::time::Duration;
 
-use super::hub::{Hub, Value};
+use super::hub::Value;
 use crate::{XlError, XlFailure, XlValue};
 
 #[repr(C)]
@@ -279,10 +277,16 @@ pub(super) fn post() -> bool {
     windows::post()
 }
 
-/// Ends all topics and undoes [`open`].
+/// Whether Excel is using the server.
 #[cfg(windows)]
-pub(super) fn close(hub: &Arc<Hub>, timeout: Duration) {
-    windows::close(hub, timeout);
+pub(super) fn is_started() -> bool {
+    windows::is_started()
+}
+
+/// Undoes [`open`]. All topics must have ended. The argument says whether all threads have.
+#[cfg(windows)]
+pub(super) fn close(threads_ended: bool) {
+    windows::close(threads_ended);
 }
 
 #[cfg(not(windows))]
@@ -299,7 +303,40 @@ pub(super) fn post() -> bool {
 }
 
 #[cfg(not(windows))]
-pub(super) fn close(hub: &Arc<Hub>, timeout: Duration) {
-    hub.disconnect_all();
-    hub.wait_for_threads(timeout);
+pub(super) fn is_started() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub(super) fn close(_: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prog_ids_follow_the_rules() {
+        assert_eq!(prog_id("xllforge-hello", 0), "xllforge.xllforgehello");
+        assert_eq!(prog_id("xllforge-hello", 1), "xllforge.xllforgehello.2");
+        for copy in [0, 1, 99] {
+            let long = prog_id(&"long-name".repeat(9), copy);
+            assert_eq!(long.len(), 39);
+            assert!(long.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'));
+        }
+    }
+
+    #[test]
+    fn class_ids_are_stable_and_different() {
+        // Never change this: workbooks and registries may contain it.
+        let text = |name| guid_text(class_id(name));
+        assert_eq!(
+            text("xllforge.xllforge"),
+            "{10427CD3-D5B3-8B67-99A1-D19780BE010F}"
+        );
+        assert_ne!(text("xllforge.a"), text("xllforge.b"));
+        assert_eq!(
+            guid_text(IID_RTD_SERVER),
+            "{EC0E6191-DB51-11D3-8F3E-00C04F3651B8}"
+        );
+    }
 }

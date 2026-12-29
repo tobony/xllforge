@@ -11,9 +11,12 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
-default = ["async"]
-# XF.SLOWADD. Without it, this is an add-in with ordinary functions only.
+# Without them, this is an add-in with ordinary functions only.
+default = ["async", "rtd"]
+# XF.SLOWADD
 async = ["xllforge/async"]
+# XF.TICK
+rtd = ["xllforge/rtd"]
 
 [dependencies]
 xllforge = { workspace = true }

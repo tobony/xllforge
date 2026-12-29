@@ -87,7 +87,7 @@ try {
             $xml.Load($file)
             $count = $xml.GetElementsByTagName('Function', 'http://schemas.excel-dna.net/intellisense/1.0').Count
             Write-Host "${arch}: $count functions described"
-            if ($count -ne 14) { throw "expected 14 functions in $file" }
+            if ($count -ne 15) { throw "expected 15 functions in $file" }
         }
         cargo xtask describe --format markdown -o target\xllforge-hello.md
     }
@@ -97,6 +97,10 @@ try {
             $platform = Get-ExcelPlatform
             Write-Host "Office platform: $platform"
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests\excel-e2e\run.ps1' -XllPath "dist\win-$platform\xllforge-hello.xll"
+        }
+        Invoke-Step 'excel-e2e real-time data' {
+            $platform = Get-ExcelPlatform
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'tests\excel-e2e\rtd.ps1' -XllPath "dist\win-$platform\xllforge-hello.xll"
         }
     }
     $commit = git rev-parse --short HEAD
