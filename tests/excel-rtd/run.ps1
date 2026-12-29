@@ -183,7 +183,8 @@ try {
         [XllForge.Desktop]::Activate($app.Hwnd, $id)
         $before = Get-Value 'B1'
         foreach ($i in 1..8) { [XllForge.Desktop]::Type($id, "$($i)00"); [XllForge.Desktop]::Key($id, 13) }
-        Start-Sleep -Milliseconds 300
+        # Excel starts fetching values again up to half a second after an entry.
+        Start-Sleep -Milliseconds 2000
         $sum = $app.WorksheetFunction.Sum($sheet.Range('D1:D8'))
         Check 'the user types into cells meanwhile' ($sum -eq 3600 -and (Get-Value 'B1') -gt $before) "sum $sum, B1 from $before to $(Get-Value 'B1')"
         # While a cell is being edited, Excel fetches nothing, and catches up afterwards.
@@ -191,7 +192,7 @@ try {
         Start-Sleep -Milliseconds 2500
         [XllForge.Desktop]::Type($id, '2')
         [XllForge.Desktop]::Key($id, 13)
-        Start-Sleep -Milliseconds 400
+        Start-Sleep -Milliseconds 1000
         Check 'a long edit is not disturbed' ((Get-Value 'D9') -eq 3) "$(Get-Value 'D9')"
         Check 'updates continue after it' (Test-Rising 'B1')
         foreach ($i in 7, 250, 500) { [void]$app.Run('R.PUT', "w$i", $i * 1.5) }
