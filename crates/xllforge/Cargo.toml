@@ -13,6 +13,8 @@ default = ["macros"]
 macros = ["dep:xllforge-macros"]
 # Asynchronous worksheet functions; see docs/ASYNC.md.
 async = ["xllforge-macros?/async"]
+# Real-time data; see docs/RTD.md.
+rtd = []
 
 [dependencies]
 xllforge-sys = { workspace = true }
@@ -38,6 +40,12 @@ crate-type = ["cdylib"]
 name = "async_check"
 crate-type = ["cdylib"]
 required-features = ["macros", "async"]
+
+# Records what Excel does with real-time data; used by tests/excel-rtd.
+[[example]]
+name = "rtd_check"
+crate-type = ["cdylib"]
+required-features = ["macros", "rtd"]
 
 # Benchmark; see docs/PERF.md.
 [[example]]

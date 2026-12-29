@@ -136,6 +136,8 @@ impl Function {
         shown: XlError,
         f: impl FnOnce() -> Result<T, Reported>,
     ) -> Result<T, XlError> {
+        #[cfg(feature = "rtd")]
+        let _scope = crate::rtd::CallScope::enter();
         match catch(f, errors::panic_message) {
             Ok(result) => result.map_err(|Reported(error)| error),
             Err(message) => Err(self.report(XlFailure::new(shown, message)).0),

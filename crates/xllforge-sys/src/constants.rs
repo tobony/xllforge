@@ -76,3 +76,4 @@ pub const xlfSetName: i32 = 88;
 pub const xlfCaller: i32 = 89;
 pub const xlfRegister: i32 = 149;
 pub const xlfUnregister: i32 = 201;
+pub const xlfRtd: i32 = 379;

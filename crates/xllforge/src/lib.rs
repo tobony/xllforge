@@ -23,6 +23,8 @@ mod host;
 mod matrix;
 mod raw;
 mod registry;
+#[cfg(feature = "rtd")]
+pub mod rtd;
 mod value;
 
 #[cfg(feature = "async")]

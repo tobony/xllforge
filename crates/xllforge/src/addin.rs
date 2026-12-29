@@ -32,6 +32,10 @@ pub fn auto_open(specs: impl FnOnce() -> Vec<FunctionSpec>) -> i32 {
         if usable && specs.iter().any(FunctionSpec::is_async) {
             crate::asynchronous::open(&Excel);
         }
+        #[cfg(feature = "rtd")]
+        if usable {
+            crate::rtd::open();
+        }
         i32::from(usable)
     })
     .unwrap_or(0)
@@ -41,6 +45,8 @@ pub fn auto_close() -> i32 {
     // First, because its threads may still use the rest.
     #[cfg(feature = "async")]
     guard(crate::asynchronous::close);
+    #[cfg(feature = "rtd")]
+    guard(crate::rtd::close);
     // Excel ignores the result; there is nothing useful to report.
     guard(|| with_registry(|r| r.close(&Excel)));
     guard(errors::clear);
@@ -117,6 +123,24 @@ macro_rules! __async_configure {
     };
 }
 
+#[cfg(feature = "rtd")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __rtd_configure {
+    ($($source:tt)*) => {
+        $crate::rtd::configure(::core::env!("CARGO_PKG_NAME"), ::std::vec![$($source)*])
+    };
+}
+
+#[cfg(not(feature = "rtd"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __rtd_configure {
+    ($($source:tt)*) => {
+        ::core::compile_error!("`rtd` needs the feature `rtd` of the crate xllforge")
+    };
+}
+
 /// Generates the entry points Excel looks for in an XLL. Use once per add-in.
 ///
 /// `functions` lists either the paths of `#[xl_fn]` functions or, for functions
@@ -149,6 +173,7 @@ macro_rules! __async_configure {
 /// - `async_workers: 16` and `async_queue: 100_000` set the number of threads for
 ///   asynchronous functions, up to 256, and of the calls that can wait for one. Both need the
 ///   feature `async`.
+/// - `rtd: [PRICES]` lists the sources of real-time data, which need the feature `rtd`.
 ///
 /// ```
 /// # use xllforge::FunctionSpec;
@@ -224,6 +249,7 @@ macro_rules! addin {
         $(, error_log: $capacity:expr)?
         $(, async_workers: $workers:expr)?
         $(, async_queue: $queue:expr)?
+        $(, rtd: [$($sources:tt)*])?
         $(,)?
     ) => {
         $($crate::addin! { @diagnostics $prefix })?
@@ -234,6 +260,7 @@ macro_rules! addin {
             fn xlAutoOpen() -> i32 {
                 $($crate::errors::set_capacity($capacity);)?
                 $crate::addin!(@async_options $($workers)?; $($queue)?);
+                $($crate::__rtd_configure!($($sources)*);)?
                 $crate::addin::auto_open(|| {
                     ::std::vec![$($specs)*]
                         .into_iter()
