@@ -104,14 +104,14 @@ Measured in 64-bit Excel 2021 with `tests/excel-rtd/run.ps1`.
   editor. Excel remembers it. An add-in should not change it on its own. Very small values can keep
   Excel busy all the time, as [Microsoft warns][faq].
 - **Waiting costs nothing.** With 500 cells waiting for their first value and 20 topics changing, the
-  calculation state was "done", and another program could write, calculate and read in a few
-  milliseconds. The user could type into cells meanwhile.
+  calculation state was "done", and another program could write, calculate and read in 3 ms
+  (median of 2000; the longest took 0.2 s). The user could type into cells meanwhile.
 - **Other programs must be ready to try again.** For a moment while it fetches values, Excel rejects
   calls through COM with "Call was rejected by callee" (`0x80010001`), as it also does while a cell is
   edited. With an interval of 100 ms this happened to 1 of 400 calls, with the default of 2 seconds to 1 of
   20,000, and never without live topics. The next try worked within 12 ms. Programs can use an
-  `IMessageFilter` that repeats the call; `tests/excel-rtd-common.ps1` has one. VBA macros are not affected,
-  because they run inside Excel.
+  `IMessageFilter` that repeats the call; `tests/excel-rtd-common.ps1` has one. This does not concern VBA
+  macros in Excel, which do not call from outside.
 - **While a cell is being edited, no cell changes.** Updates continue up to half a second after Enter.
 - **With manual calculation, cells change only with F9**, and then show the latest value.
 - **A saved workbook continues by itself** when it is opened, also in another Excel, if the add-in
@@ -245,4 +245,5 @@ Read from Excel's type library. Both are dual interfaces: slots 0 to 2 are `IUnk
 
 4 threads published 14 million texts a second in all, and 100 topics changed 50 times a second, with
 an interval of 100 ms, for 2 minutes. No value was torn or older than the one before. Private memory
-of Excel was 117.0 MB in the second quarter and 115.5 MB in the last (medians).
+of Excel in the last quarter of the run was between 3 MB lower and 1 MB higher than in the second (medians,
+three runs).
