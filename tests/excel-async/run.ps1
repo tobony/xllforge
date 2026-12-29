@@ -348,7 +348,7 @@ try {
     Section 'memory' {
         $app.Calculation = -4135
         $app.ScreenUpdating = $false
-        $sheet.Range('A1:A500').Formula2 = '=XF.SLOWADD(ROW(),1,0)'
+        $sheet.Range('A1:A5000').Formula2 = '=XF.SLOWADD(ROW(),1,0)'
         $sheet.Range('B1:B20').Formula2 = '=SUM(C.GRID(200,20))'
         $sheet.Range('C1:C20').Formula2 = '=XF.SLOWADD("a long text that is not a number",1,0)'
         $samples = New-Object System.Collections.ArrayList
@@ -356,11 +356,12 @@ try {
             $app.CalculateFull()
             if ($i % 5 -eq 0) { [void]$samples.Add((Get-PrivateMB $session)) }
         }
-        # Excel itself adds up to 25 KB with each calculation event; see docs/ASYNC.md.
+        # 32 bytes leaked by each call would add 115 MB. Excel itself may add 25 KB with each
+        # calculation event; see docs/ASYNC.md.
         $trend = Test-MemoryTrend $samples
-        Check "$MemoryCycles recalculations of 540 calls" $trend.Ok "$($trend.Details); $($session.Process.HandleCount) handles"
+        Check "$MemoryCycles recalculations of 5040 calls" $trend.Ok "$($trend.Details); $($session.Process.HandleCount) handles"
 
-        $sheet.Range('B1:C20').Clear() | Out-Null
+        $sheet.Range('A1:C5000').Clear() | Out-Null
         $app.ScreenUpdating = $true
         $samples.Clear()
         foreach ($i in 1..40) {
@@ -369,7 +370,8 @@ try {
             [void]$app.CalculationState
             [void]$samples.Add((Get-PrivateMB $session))
         }
-        $trend = Test-MemoryTrend $samples
+        # Fewer calls, but also less noise than above.
+        $trend = Test-MemoryTrend $samples -LimitMB 20
         Check '40 interrupted recalculations of 500 calls' $trend.Ok $trend.Details
     }
 }
