@@ -256,8 +256,8 @@ try {
             Start-Sleep -Milliseconds 500
             Remove-Addin
             Check "round $($round): the registry is clean at once" (@(Get-RtdRegistration).Count -eq 0)
-            # Not a number that looks alive.
-            $shown = Wait-Until { $sheet.Range('A20').Text -eq '#NAME?' } 5
+            # Not a number that looks alive. Excel shows this for all functions that are gone.
+            $shown = Wait-Until { '#VALUE!', '#NAME?' -contains $sheet.Range('A20').Text } 5
             Check "round $($round): the cells show that the function is gone" $shown $sheet.Range('A20').Text
             Import-Xll $session $check
             $app.CalculateFull()
@@ -335,6 +335,22 @@ try {
         $script:sheet = $app.Workbooks.Open($file).Worksheets.Item(1)
         Start-Sleep -Milliseconds 400
         Check 'also in another Excel' (Test-Rising 'A1') "$(Get-Value 'A1')"
+    }
+
+    Section 'crash' {
+        $sheet.Range('A1:A20').Formula2 = '=R.TICK("k"&ROW(),20)'
+        Start-Sleep -Milliseconds 500
+        $script:sheet = $null; $script:app = $null
+        $session.Process.Kill()   # our own Excel
+        [void]$session.Process.WaitForExit(10000)
+        $session.App = $null
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        Stop-Process -Id $watchdog.Id -ErrorAction SilentlyContinue
+        Check 'the entries stay after a crash' (@(Get-RtdRegistration).Count -eq 2) ((Get-RtdRegistration) -join ' ')
+        Open-Excel
+        $sheet.Range('A1').Formula2 = '=R.TICK("k",20)'
+        Start-Sleep -Milliseconds 400
+        Check 'the next Excel works, and removes them' (Test-Rising 'A1')
     }
 
     Section 'two Excels' {

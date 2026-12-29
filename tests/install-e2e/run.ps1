@@ -15,6 +15,7 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\excel-common.ps1')
 . (Join-Path $PSScriptRoot '..\excel-startup.ps1')
+. (Join-Path $PSScriptRoot '..\excel-rtd-common.ps1')
 
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Dist) { $Dist = Join-Path $repo 'dist' }
@@ -96,6 +97,8 @@ try {
     $excel = Measure-Excel '=XF.ADD(2,3)'
     Check 'Excel loads it at startup: =XF.ADD(2,3) is 5' ($excel.Value -eq 5) "$($excel.Value) $($excel.Dialogs)"
     Check 'entry unchanged after Excel closed' (Test-Entries "OPEN=$own")
+    $excel = Measure-Excel '=XF.TICK(100)'
+    Check 'real-time data works, and leaves nothing in the registry' ($excel.Value -ge 0 -and @(Get-RtdRegistration).Count -eq 0) "$($excel.Value)"
     $run = Invoke-Installer "$x64\install.ps1"
     Check 'second installation succeeds and leaves one entry' ($run.Code -eq 0 -and (Test-Entries "OPEN=$own"))
 

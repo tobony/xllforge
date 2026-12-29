@@ -64,6 +64,26 @@ function Set-OpenEntry($Options, [bool]$Present) {
     foreach ($entry in $old) { if ($names -notcontains $entry.Name) { $Options.DeleteValue($entry.Name) } }
 }
 
+# An add-in with real-time data has entries here while it is loaded, and removes them itself.
+# They are left after a crash, until the user signs out.
+function Remove-RealTimeEntry {
+    foreach ($view in 'Registry64', 'Registry32') {
+        $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', $view)
+        foreach ($path in 'Software\Classes', 'Software\Classes\CLSID') {
+            $parent = $root.OpenSubKey($path, $true)
+            if ($null -eq $parent) { continue }
+            foreach ($name in @($parent.GetSubKeyNames() -match '^(xllforge\.|\{)')) {
+                $key = $parent.OpenSubKey($name)
+                if ($null -eq $key) { continue }
+                $owner = $key.GetValue('xllforge')
+                $key.Dispose()
+                if ($owner -eq $InstalledXll) { $parent.DeleteSubKeyTree($name, $false) }
+            }
+            $parent.Dispose()
+        }
+    }
+}
+
 # Excel keeps add-ins that are listed in the dialog but not ticked in this key.
 function Remove-InactiveEntry([string]$ExcelKey) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$ExcelKey\Add-in Manager", $true)

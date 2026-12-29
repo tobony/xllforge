@@ -1169,7 +1169,8 @@ fn create_key(path: &str, volatile: bool) -> Result<(), i32> {
 
 fn write_value(path: &str, name: &str, value: &str) -> Result<(), i32> {
     const TEXT: u32 = 1;
-    let key = open_key(path, true)?;
+    // According to xlfn, Windows can refuse volatile keys for 32-bit programs.
+    let key = open_key(path, true).or_else(|_| open_key(path, false))?;
     let (name, value) = (wide(name), wide(value));
     let size = (value.len() * 2) as u32;
     // SAFETY: the texts are NUL-terminated and live, the size is that of the value, and the key

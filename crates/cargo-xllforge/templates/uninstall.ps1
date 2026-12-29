@@ -25,6 +25,8 @@ if ($null -ne $office) {
     }
 }
 
+Remove-RealTimeEntry
+
 if (-not (Test-Path -LiteralPath $InstallDir)) {
     Write-Host "$Product is not installed for this user."
     exit 0

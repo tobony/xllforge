@@ -107,10 +107,26 @@ mod tests {
 
         const OPTIONS: &str = r"HKCU\Software\Microsoft\Office\0.0\Excel\Options";
         const INACTIVE: &str = r"HKCU\Software\Microsoft\Office\0.0\Excel\Add-in Manager";
+        // What add-ins with real-time data leave after a crash, and whether it is ours.
+        const REAL_TIME: [(&str, bool); 4] = [
+            (r"HKCU\Software\Classes\xllforge.installertest", true),
+            (
+                r"HKCU\Software\Classes\CLSID\{0F0E0D0C-0000-8000-8000-000000000001}",
+                true,
+            ),
+            (r"HKCU\Software\Classes\xllforge.installertest.2", false),
+            (
+                r"HKCU\Software\Classes\CLSID\{0F0E0D0C-0000-8000-8000-000000000002}",
+                false,
+            ),
+        ];
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 let _ = reg(&["delete", r"HKCU\Software\Microsoft\Office\0.0", "/f"]);
+                for (key, _) in REAL_TIME {
+                    let _ = reg(&["delete", key, "/f"]);
+                }
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
@@ -255,6 +271,14 @@ mod tests {
         assert_eq!(values(INACTIVE), [pair(r"C:\x.xll", "")]);
 
         // Uninstall keeps what it did not create.
+        for (key, own) in REAL_TIME {
+            let owner = if own {
+                installed.as_path()
+            } else {
+                Path::new(r"C:\x.xll")
+            };
+            set(key, "xllforge", &owner.display().to_string());
+        }
         assert!(folder.join(descriptions).exists());
         fs::write(folder.join("settings.ini"), "mine").unwrap();
         let text = pass("uninstall.ps1", &[]);
@@ -263,6 +287,9 @@ mod tests {
         found.sort();
         assert_eq!(found, [pair("OPEN", a), pair("OPEN1", b), kept]);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        for (key, own) in REAL_TIME {
+            assert_eq!(values(key).is_empty(), own, "{key}");
+        }
 
         // Not installed: a gap of other add-ins is none of our business.
         set(OPTIONS, "OPEN5", "gap");
