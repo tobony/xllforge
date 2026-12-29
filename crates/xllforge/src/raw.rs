@@ -3,7 +3,11 @@
 //! Ownership rule: a payload is allocated only by [`encode`] and
 //! [`numbers_into_dll_owned`], and released only by [`free_payload`]. Strings are `Box<[u16]>`, cells are `Box<[XLOPER12]>` and a
 //! returned root is `Box<XLOPER12>`, all from the Rust global allocator.
+//!
+//! The exception is a result without a payload: [`into_result`] writes it to memory of the
+//! current thread, and nobody frees it.
 
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::ptr;
 
@@ -305,6 +309,31 @@ unsafe fn free_payload(oper: &XLOPER12) {
     }
 }
 
+thread_local! {
+    /// The last result of this thread that has no payload. It needs no destructor, so it can
+    /// be used for as long as the thread runs.
+    static SCALAR: Cell<XLOPER12> = const { Cell::new(XLOPER12::NIL) };
+}
+
+/// The result of a function that Excel called on this thread.
+///
+/// Numbers, booleans, errors and empty values are valid until the next such result of the
+/// thread. They do not have `xlbitDLLFree`, because calling `xlAutoFree12` takes Excel
+/// many times as long as everything else. That is sound because Excel copies a result
+/// before it calls anything else on the same thread; see docs/ABI-NOTES.md. Everything
+/// else is like [`into_dll_owned`].
+pub(crate) fn into_result(value: XlValue) -> LPXLOPER12 {
+    let value = value.into_returnable();
+    if matches!(value, XlValue::Str(_) | XlValue::Multi(_)) {
+        return into_dll_owned(value);
+    }
+    let oper = encode(&value);
+    SCALAR.with(|scalar| {
+        scalar.set(oper);
+        scalar.as_ptr()
+    })
+}
+
 /// Moves a value to the heap for Excel, which gives it back via `xlAutoFree12`.
 pub(crate) fn into_dll_owned(value: XlValue) -> LPXLOPER12 {
     let mut oper = encode(&value.into_returnable());
@@ -337,15 +366,17 @@ pub(crate) fn numbers_into_dll_owned(
     Ok(Box::into_raw(Box::new(root)))
 }
 
-/// Frees a value created by [`into_dll_owned`] or [`numbers_into_dll_owned`];
-/// null is ignored.
+/// Frees a value created by [`into_dll_owned`] or [`numbers_into_dll_owned`]. Null and
+/// results in the memory of a thread, which lack `xlbitDLLFree`, are ignored.
 ///
 /// # Safety
 ///
-/// `oper` must be null or come from one of these two, and not be freed twice.
+/// `oper` must be null or come from one of these two or from [`into_result`] with its type
+/// unchanged, and not be freed twice.
 pub(crate) unsafe fn free_dll_owned(oper: LPXLOPER12) {
-    if !oper.is_null() {
-        // SAFETY: per the contract this is a live Box<XLOPER12> we encoded.
+    // SAFETY: a live value per the contract, if it is not null.
+    if !oper.is_null() && unsafe { (*oper).xltype } & sys::xlbitDLLFree != 0 {
+        // SAFETY: with this bit it is a live Box<XLOPER12> we encoded.
         unsafe {
             let root = Box::from_raw(oper);
             free_payload(&root);
@@ -388,6 +419,7 @@ impl Drop for OwnedOper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IntoXl;
 
     fn round_trip(value: XlValue) {
         assert_eq!(OwnedOper::new(&value).borrow().to_value(), value);
@@ -493,6 +525,40 @@ mod tests {
             let value = unsafe { XlRef::from_ptr(&oper) }.to_value();
             assert_eq!(value, XlValue::Err(XlError::Value));
         }
+    }
+
+    #[test]
+    fn results_without_payload_use_the_memory_of_the_thread() {
+        // SAFETY (all blocks below): each result is live when it is read.
+        let xltype = |oper: LPXLOPER12| unsafe { (*oper).xltype };
+        let read = |oper: LPXLOPER12| unsafe { XlRef::from_ptr(oper) }.to_value();
+        let first = into_result(XlValue::Num(1.0));
+        for value in [
+            XlValue::Num(-1.5),
+            XlValue::Bool(true),
+            XlValue::Int(7),
+            XlValue::Err(XlError::NA),
+            XlValue::Nil,
+        ] {
+            let result = into_result(value.clone());
+            assert_eq!((result, read(result)), (first, value));
+            assert_eq!(xltype(result) & sys::xlbitDLLFree, 0);
+            // SAFETY: allowed, and does nothing.
+            unsafe { free_dll_owned(result) };
+        }
+        assert_eq!(
+            read(into_result(XlValue::Num(f64::NAN))),
+            XlValue::Err(XlError::Num)
+        );
+        let scalar = into_result(XlValue::Num(3.0));
+        for value in [XlValue::Str("a".into()), vec![1.0, 2.0].into_xl()] {
+            let result = into_result(value.clone());
+            assert_ne!(xltype(result) & sys::xlbitDLLFree, 0);
+            assert_eq!(read(result), value);
+            // SAFETY: freed once.
+            unsafe { free_dll_owned(result) };
+        }
+        assert_eq!(read(scalar), XlValue::Num(3.0));
     }
 
     #[test]

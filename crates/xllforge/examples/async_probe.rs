@@ -112,6 +112,7 @@ impl Handle {
         let (status, accepted) = excel(sys::xlAsyncReturn, &mut [&mut handle, result]);
         // SAFETY: as above; Excel does not keep the pointer.
         unsafe {
+            (*result).xltype |= sys::xlbitDLLFree;
             addin::auto_free(result);
             let value = XlRef::from_ptr(&accepted).to_value();
             format!(

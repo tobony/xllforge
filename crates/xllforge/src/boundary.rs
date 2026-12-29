@@ -25,7 +25,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use xllforge_sys::{FP12, LPXLOPER12};
 
 use crate::convert::number as cell_number;
-use crate::raw::{into_dll_owned, numbers_into_dll_owned, XlCells, XlRef, XlView};
+use crate::raw::{into_dll_owned, into_result, numbers_into_dll_owned, XlCells, XlRef, XlView};
 use crate::{errors, fp12, FromXl, IntoXl, XlError, XlFailure, XlMatrix, XlValue};
 
 /// Runs `f`, turning a panic into `None` so that it never unwinds into Excel.
@@ -62,7 +62,8 @@ pub unsafe fn arg<T: FromXl>(oper: LPXLOPER12) -> Result<T, XlError> {
 /// Produces the result of a function registered to return `Q`.
 ///
 /// An `Err` becomes that worksheet error and a panic becomes `#VALUE!`. The
-/// result is heap-allocated; Excel hands it to `xlAutoFree12` after copying it.
+/// result is heap-allocated; Excel hands it to `xlAutoFree12` after copying it. For
+/// single numbers and errors, [`Function::value`] is many times as fast.
 pub fn value<R: IntoXl>(f: impl FnOnce() -> Result<R, XlError>) -> LPXLOPER12 {
     guard(|| into_dll_owned(f().into_xl()))
         .unwrap_or_else(|| into_dll_owned(XlValue::Err(XlError::Value)))
@@ -176,15 +177,19 @@ impl Function {
     }
 
     /// Produces a `Q` result, like the free function [`value`].
+    ///
+    /// Only texts and arrays are heap-allocated. Any other result is in memory of the
+    /// current thread, which its next result overwrites, whichever function returns it.
+    /// Passing it to `xlAutoFree12` is allowed and does nothing.
     pub fn value<R: IntoXl>(self, f: impl FnOnce() -> Result<R, Reported>) -> LPXLOPER12 {
         self.run(XlError::Value, || {
             let value = f()?.into_result().map_err(|failure| self.report(failure))?;
             if let Some(failure) = value.unreturnable() {
                 self.report(failure);
             }
-            Ok(into_dll_owned(value))
+            Ok(into_result(value))
         })
-        .unwrap_or_else(|error| into_dll_owned(XlValue::Err(error)))
+        .unwrap_or_else(|error| into_result(XlValue::Err(error)))
     }
 
     /// Produces a `B` result, like the free function [`number`].
@@ -208,6 +213,7 @@ impl Function {
 
     /// Applies `f` to every cell, like the free function [`broadcast`]. The failures of
     /// one call make one entry, with the message of the first and the number of others.
+    /// A single number or error is returned like by [`value`](Self::value).
     ///
     /// # Safety
     ///
@@ -228,13 +234,13 @@ impl Function {
                     first.borrow_mut().get_or_insert((index, failure));
                 };
                 // SAFETY: forwarded to the caller.
-                unsafe { broadcast_cells(args, names, f, &shape, failed) }
+                unsafe { broadcast_cells(args, names, f, &shape, failed, into_result) }
             },
             errors::panic_message,
         );
         if let Err(message) = result {
             let Reported(error) = self.report(XlFailure::new(XlError::Value, message));
-            return into_dll_owned(XlValue::Err(error));
+            return into_result(XlValue::Err(error));
         }
         if let Some((index, failure)) = first.take() {
             self.report_shape(
@@ -242,7 +248,7 @@ impl Function {
                 shape.get(),
             );
         }
-        result.unwrap_or_else(|_| into_dll_owned(XlValue::Err(XlError::Value)))
+        result.unwrap_or_else(|_| into_result(XlValue::Err(XlError::Value)))
     }
 }
 
@@ -338,12 +344,12 @@ pub unsafe fn broadcast<const N: usize>(
 ) -> LPXLOPER12 {
     let shape = Cell::new((1, 1));
     // SAFETY: forwarded to the caller.
-    guard(|| unsafe { broadcast_cells(args, [""; N], f, &shape, |_, _| ()) })
+    guard(|| unsafe { broadcast_cells(args, [""; N], f, &shape, |_, _| (), into_dll_owned) })
         .unwrap_or_else(|| into_dll_owned(XlValue::Err(XlError::Value)))
 }
 
 /// Calls `failed` with the position and the reason of each new failure, and sets
-/// `shape` to that of the result.
+/// `shape` to that of the result. `single` returns a result of one cell.
 ///
 /// # Safety
 ///
@@ -354,6 +360,7 @@ unsafe fn broadcast_cells<const N: usize, E: Into<XlFailure>>(
     f: impl Fn([f64; N]) -> Result<f64, E>,
     shape: &Cell<(usize, usize)>,
     failed: impl Fn(usize, XlFailure),
+    single: fn(XlValue) -> LPXLOPER12,
 ) -> LPXLOPER12 {
     // SAFETY: Excel keeps arguments valid and unchanged during the call.
     let opers = args.map(|arg| unsafe { XlRef::from_ptr(arg) });
@@ -370,7 +377,7 @@ unsafe fn broadcast_cells<const N: usize, E: Into<XlFailure>>(
     let fail = |failure: XlFailure| {
         let error = failure.error();
         failed(0, failure);
-        into_dll_owned(XlValue::Err(error))
+        single(XlValue::Err(error))
     };
     if mismatch {
         let message = "the ranges differ in shape; use equal ranges or single values";
@@ -418,7 +425,7 @@ unsafe fn broadcast_cells<const N: usize, E: Into<XlFailure>>(
         Some((rows, cols)) => numbers_into_dll_owned(rows, cols, call).unwrap_or_else(|error| {
             fail(XlFailure::new(error, "not enough memory for the result"))
         }),
-        None => into_dll_owned(call(0).into_xl()),
+        None => single(call(0).into_xl()),
     }
 }
 
@@ -431,7 +438,6 @@ mod tests {
     fn take(oper: LPXLOPER12) -> XlValue {
         // SAFETY: `oper` was just returned by `value` and is freed once.
         unsafe {
-            assert_ne!((*oper).xltype & xllforge_sys::xlbitDLLFree, 0);
             let value = XlRef::from_ptr(oper).to_value();
             free_dll_owned(oper);
             value
@@ -573,6 +579,47 @@ mod tests {
         // The free function does not record.
         let (_, log) = logged(|| take(value_of_error()));
         assert!(log.is_empty());
+    }
+
+    /// Each thread must see its own results, although other threads return theirs between
+    /// the call and the reading.
+    #[test]
+    fn threads_do_not_share_results() {
+        const THREADS: usize = 8;
+        // Records nothing: the error comes from the argument.
+        let root = |x: XlValue| {
+            let mut x = crate::raw::OwnedOper::new(&x);
+            PROBE.value(|| {
+                // SAFETY: `x` outlives the call.
+                let x: f64 = unsafe { PROBE.arg(x.as_ptr(), "x") }?;
+                Ok(x.sqrt())
+            })
+        };
+        let step = std::sync::Barrier::new(THREADS);
+        std::thread::scope(|scope| {
+            for thread in 0..THREADS {
+                let (step, root) = (&step, &root);
+                scope.spawn(move || {
+                    for i in 0..2000 {
+                        let n = (i * THREADS + thread) as f64;
+                        let error = i % 3 == 0;
+                        let result = root(match error {
+                            true if thread % 2 == 0 => XlValue::Err(XlError::NA),
+                            true => XlValue::Err(XlError::Div0),
+                            false => XlValue::Num(n * n),
+                        });
+                        step.wait();
+                        let want = match error {
+                            true if thread % 2 == 0 => XlValue::Err(XlError::NA),
+                            true => XlValue::Err(XlError::Div0),
+                            false => XlValue::Num(n),
+                        };
+                        assert_eq!(take(result), want);
+                        step.wait();
+                    }
+                });
+            }
+        });
     }
 
     fn value_of_error() -> LPXLOPER12 {

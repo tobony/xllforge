@@ -101,6 +101,22 @@ pub const SCENARIOS: &[Scenario] = &[
             CLOSED, UNLOADED, NO_LEAKS,
         ],
     },
+    // Single results are in memory of the thread, so threads could overwrite those of others.
+    Scenario {
+        name: "stress with single results",
+        arguments: &[
+            "--stress", "8", "20000", "XF.SAFEDIV", "6", "3",
+            "--stress", "8", "5000", "XF.SAFEDIV", "1", "0",
+            "--stress", "8", "5000", "XF.HELLO", "s:Rust",
+            "--close",
+        ],
+        events: &[
+            r#"{"event":"stress","function":"XF.SAFEDIV","results":[{"count":20000,"result":{"num":2.0}}]}"#,
+            r##"{"event":"stress","function":"XF.SAFEDIV","results":[{"count":5000,"result":{"err":"#DIV/0!"}}]}"##,
+            r#"{"event":"stress","function":"XF.HELLO","results":[{"count":5000,"result":{"str":"Hello, Rust!"}}]}"#,
+            CLOSED, UNLOADED, NO_LEAKS,
+        ],
+    },
     // The host has no COM, so there is a message instead of a value, and nothing is registered.
     Scenario {
         name: "real-time data without COM",

@@ -55,7 +55,7 @@ pub fn auto_close() -> i32 {
 
 /// # Safety
 ///
-/// `oper` must be null or a result of [`boundary::value`] that was not freed yet.
+/// `oper` must be null or an unchanged `Q` result of [`boundary`] that was not freed yet.
 pub unsafe fn auto_free(oper: LPXLOPER12) {
     // SAFETY: forwarded to the caller.
     guard(|| unsafe { free_dll_owned(oper) });
