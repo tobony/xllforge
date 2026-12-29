@@ -118,6 +118,13 @@ export_fn! {
         let spec = |procedure: &'static str, name: &'static str, types: &'static str| {
             FunctionSpec::new(procedure, name).type_text(types)
         };
+        // tests/excel-probe/memory.ps1 -Events writes the numbers of events to this file.
+        let events = std::env::temp_dir().join("xllforge_scalar_probe_events.txt");
+        for event in std::fs::read_to_string(events).unwrap_or_default().split(',') {
+            if let Ok(event) = event.trim().parse() {
+                register_event(event);
+            }
+        }
         addin::auto_open(|| vec![
             spec("s_b_bb", "S.B.BB", "BBB$"),
             spec("s_b_bb_main", "S.B.BB.MAIN", "BBB"),
@@ -142,6 +149,9 @@ export_fn! {
     }
 
     fn xlAutoClose() -> i32 { addin::auto_close() }
+
+    /// Handles a calculation event by doing nothing.
+    fn s_event() {}
 
     /// # Safety
     /// Called by Excel with a result of this add-in.
@@ -271,6 +281,24 @@ export_fn! {
         let (freed, elsewhere) = (FREED.swap(0, Ordering::SeqCst), FREED_ELSEWHERE.swap(0, Ordering::SeqCst));
         boundary::value(|| Ok(format!("counted={was} freed={freed} on another thread={elsewhere}")))
     }
+}
+
+fn register_event(event: i32) {
+    // The length, then the text.
+    let mut name: Vec<u16> = "\u{7}s_event".encode_utf16().collect();
+    let str = name.as_mut_ptr();
+    let mut procedure = XLOPER12 {
+        val: XLOPER12Val { str },
+        xltype: sys::xltypeStr,
+    };
+    let mut event = XLOPER12 {
+        val: XLOPER12Val { w: event },
+        xltype: sys::xltypeInt,
+    };
+    let mut result = XLOPER12::NIL;
+    let mut args = [&raw mut procedure, &raw mut event];
+    // SAFETY: the arguments are live. The result is a number or an error, which need no xlFree.
+    unsafe { sys::excel12v(sys::xlEventRegister, &mut result, &mut args) };
 }
 
 /// In the unused part of a number: the result was made by xllforge.
