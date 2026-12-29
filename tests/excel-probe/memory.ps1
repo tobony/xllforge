@@ -1,17 +1,18 @@
 <#
 .SYNOPSIS
-    Records the private memory of Excel over many recalculations, with failing or healthy
-    cells of the hello add-in, or without any add-in. docs/TESTING.md has the findings.
+    Records the private memory of Excel over many recalculations of one formula, with or
+    without an add-in. docs/TESTING.md has the findings.
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-probe\memory.ps1 -XllPath dist\win-x64\xllforge-hello.xll -Kind failing -Recalculations 10000
+    powershell -NoProfile -ExecutionPolicy Bypass -File tests\excel-probe\memory.ps1 -XllPath dist\win-x64\xllforge-hello.xll -Formula '=XF.HEAD(ROW()+1000)' -Recalculations 10000
 #>
 [CmdletBinding()]
 param(
     [string]$XllPath,
-    [Parameter(Mandatory = $true)][ValidateSet('failing', 'healthy', 'excel')][string]$Kind,
+    [Parameter(Mandatory = $true)][string]$Formula,
     [int]$Cells = 20000,
     [int]$Recalculations = 200,
-    [int]$SampleEvery = 5
+    [int]$SampleEvery = 5,
+    [switch]$OneThread
 )
 
 Set-StrictMode -Version 2.0
@@ -23,14 +24,11 @@ try {
     $session = Start-ExcelSession
     $app = $session.App
     $sheet = $app.Workbooks.Add().Worksheets.Item(1)
-    if ($Kind -ne 'excel') { Import-Xll $session (Resolve-Path -LiteralPath $XllPath).ProviderPath }
+    if ($XllPath) { Import-Xll $session (Resolve-Path -LiteralPath $XllPath).ProviderPath }
+    $app.MultiThreadedCalculation.Enabled = -not $OneThread
     $app.Calculation = -4135   # manual
     $app.ScreenUpdating = $false
-    $sheet.Range("P1:P$Cells").Formula2 = switch ($Kind) {
-        'failing' { '=XF.HEAD(ROW()+1000)' }
-        'healthy' { '=XF.HEAD(ROW()/1000000)' }
-        'excel' { '=SQRT(-ROW())' }
-    }
+    $sheet.Range("P1:P$Cells").Formula2 = $Formula
     $samples = New-Object System.Collections.ArrayList
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     for ($i = 1; $i -le $Recalculations; $i++) {
@@ -38,8 +36,10 @@ try {
         if ($i % $SampleEvery -eq 0) { [void]$samples.Add((Get-PrivateMB $session)) }
     }
     $ms = [Math]::Round($watch.Elapsed.TotalMilliseconds / $Recalculations, 1)
-    Write-Host "$Kind, $Cells cells, $Recalculations recalculations, $ms ms each, a sample every $SampleEvery"
+    Write-Host "$Formula$(if ($OneThread) { ', one thread' }), $Cells cells, $Recalculations recalculations, $ms ms each, a sample every $SampleEvery"
     Write-Host 'tenth of the run: minimum, median, maximum in MB'
+    $kb = ($samples[-1] - $samples[[int]($samples.Count / 5)]) * 1024 / ($Recalculations * 0.8)
+    Write-Host "from the first fifth to the end: $([Math]::Round($kb, 2)) KB for each recalculation"
     $tenth = [int][Math]::Floor($samples.Count / 10)
     for ($part = 0; $part -lt 10; $part++) {
         $sorted = @($samples.GetRange($part * $tenth, $tenth) | Sort-Object)
