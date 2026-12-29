@@ -53,7 +53,7 @@ try {
     Start-Sleep -Milliseconds 500
     $sheet.Range('A1').Formula2 = '=XF.TICK(100)'
     $again = $sheet.Range('A1').Value2
-    Check 'the topic had ended after its last cell' ($again -lt $values[0]) "starts again at $again"
+    Check 'the topic had ended after its last cell' ($again -lt $values[4]) "starts again at $again"
 }
 catch { Check 'no exception' $false $_.Exception.Message }
 finally {

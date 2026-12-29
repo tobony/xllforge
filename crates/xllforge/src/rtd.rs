@@ -56,8 +56,9 @@ use hub::{Hub, Topic};
 
 /// How long `xlAutoClose` waits for threads that still produce values.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Excel passes at most 253 texts to a server, and the first is the name of the source.
-pub const MAX_TOPIC_TEXTS: usize = 252;
+/// Excel 2021 passes at most 38 texts to a server, although 253 are documented. The first is the
+/// name of the source.
+pub const MAX_TOPIC_TEXTS: usize = 37;
 /// The longest text in a topic that Excel accepts, in UTF-16 units.
 pub const MAX_TOPIC_UNITS: usize = 255;
 
@@ -100,7 +101,7 @@ impl RtdSource {
             );
         }
         if topic.len() > MAX_TOPIC_TEXTS {
-            return refuse("too many texts in a real-time data topic");
+            return refuse("a real-time data topic has more than 37 texts");
         }
         if topic
             .iter()

@@ -55,8 +55,8 @@ xllforge::addin! {
 ```
 
 - **A topic** is the list of texts given to `value`. Cells with equal topics share one connection and
-  always show the same value. Upper and lower case differ. A topic may have 252 texts of up to
-  255 UTF-16 units.
+  always show the same value. Upper and lower case differ. A topic may have 37 texts of up to
+  255 UTF-16 units. If you need more, join several with a separator.
 - **Build the topic from the arguments only.** If it contained the time, for example, each update
   would connect a new topic.
 - **`connect` runs on Excel's main thread**, so it must return quickly. Open slow connections on the
@@ -200,7 +200,8 @@ Read from Excel's type library. Both are dual interfaces: slots 0 to 2 are `IUnk
 | Arguments of `Invoke`, in natural order | `ServerStart`: `VT_DISPATCH`. `ConnectData`: `VT_I4`, `VT_ARRAY\|VT_VARIANT` by value, `VT_BOOL\|VT_BYREF`. `RefreshData`: `VT_I4\|VT_BYREF`. `DisconnectData`: `VT_I4`. No named ones |
 | Which thread | Always the main thread |
 | When is `ConnectData` called | During `xlfRtd`, so its result is the first result of the function. For topics in a workbook when it is opened, before any function is calculated; `getNewValues` is false then |
-| Texts of a topic | One-dimensional array of `VT_BSTR`. `"a"` and `"A"` are different topics. `xlfRtd` with a text of 300 characters gives `#VALUE!` |
+| Texts of a topic | One-dimensional array of `VT_BSTR`. `"a"` and `"A"` are different topics. Longest text: 255 UTF-16 units |
+| Number of texts | **38 with the name of the source. With 39, Excel shows `#N/A` and does not call the server**, also for `RTD` in a cell. Its documentation says 253 |
 | Result of `RefreshData` | [Two-dimensional][refresh]: element (0, i) is the number of a topic, (1, i) its value. **The numbers must be `VT_I4`.** With `VT_R8`, Excel ignores the values without a message |
 | Values | `VT_R8`, `VT_BSTR` (32,767 units arrive), `VT_BOOL`, `VT_ERROR` with the codes of `CVErr`, `VT_EMPTY`, which shows as 0 |
 | After `RefreshData` | Excel calculates the cells whose topics were in the array |

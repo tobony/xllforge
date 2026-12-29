@@ -128,12 +128,12 @@ try {
         Check 'the interval of Excel limits the updates' ($seen.Count -le 4) "$($seen.Count) values in 3 s"
         $app.RTD.ThrottleInterval = 100
         $sheet.Range('C1').Formula2 = '=R.SEVERAL(3,50)'
-        foreach ($case in @(1, 255, '1 255'), @(252, 1, '252 252'), @(252, 255, '252 64260')) {
+        foreach ($case in @(1, 255, '1 255'), @(37, 1, '37 37'), @(37, 255, '37 9435')) {
             $sheet.Range('H1').Formula2 = "=R.WIDE($($case[0]),$($case[1]))"
             Check "a topic of $($case[0]) texts of $($case[1]) characters" ($sheet.Range('H1').Text -eq $case[2]) $sheet.Range('H1').Text
         }
         $sheet.Range('I1').Formula2 = '=R.LASTERROR(H1)'
-        foreach ($case in @(253, 1, 'too many texts'), @(1, 256, 'longer than 255')) {
+        foreach ($case in @(38, 1, 'more than 37 texts'), @(1, 256, 'longer than 255')) {
             $sheet.Range('H1').Formula2 = "=R.WIDE($($case[0]),$($case[1]))"
             Check "not $($case[0]) texts of $($case[1])" ($sheet.Range('I1').Text -match $case[2]) $sheet.Range('I1').Text
         }
