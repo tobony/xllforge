@@ -163,8 +163,9 @@ if no thread can be started. The only exception is a function that outlives `xlA
 - "Ended" also came after calculations started through COM, although the [SDK][sdk-events] says that
   programmatic recalculation raises no events. xllforge does not depend on it: the event is
   only used after a cancellation, for calls that arrived between the two.
-- There is no documented way to unregister an event. After `UNREGISTER` or the Add-ins dialog, Excel
-  raises none for the add-in any more, and loading it again does not double them (measured).
+- There is no documented way to unregister an event. Excel lists the handlers in
+  `Application.RegisteredFunctions` with the type text `>`. After `UNREGISTER` or the Add-ins dialog
+  they are gone, and loading the add-in twice does not double them (measured).
 - While a calculation thread is inside a function, Excel cannot raise "canceled". A call that waits for
   space in the queue therefore asks `xlAbort` every 50 ms, which also works in thread-safe functions.
   It only sees Esc, not other keys.

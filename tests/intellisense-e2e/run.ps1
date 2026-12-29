@@ -201,8 +201,11 @@ try {
     Pop-Location
     $ErrorActionPreference = 'Stop'
 
-    $events = @([System.IO.File]::ReadAllLines("$work\events.txt") | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.event -eq 'register' })
-    $procedures = @($events | ForEach-Object { "$($_.procedure) $($_.type_text)" })
+    $all = @([System.IO.File]::ReadAllLines("$work\events.txt") | ForEach-Object { $_ | ConvertFrom-Json })
+    $events = @($all | Where-Object { $_.event -eq 'register' })
+    # Excel lists the handlers of calculation events like functions without a result.
+    $procedures = @($events | ForEach-Object { "$($_.procedure) $($_.type_text)" }) +
+        @($all | Where-Object { $_.event -eq 'register_event' } | ForEach-Object { "$($_.procedure) >" })
     $functions = @(foreach ($e in $events) {
         $names = @(if ($e.args) { $e.args -split ',' })
         $arguments = @(for ($i = 0; $i -lt $names.Count; $i++) {
