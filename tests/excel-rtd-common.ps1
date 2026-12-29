@@ -1,5 +1,42 @@
 # Shared by the scripts that test real-time data. Dot-source it after excel-common.ps1.
 
+# Excel rejects calls of other programs for some milliseconds while it fetches values. This is
+# the usual answer of COM clients: wait and try again. It counts how often that happens.
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace XllForge {
+    [ComImport, Guid("00000016-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IOleMessageFilter {
+        [PreserveSig] int HandleInComingCall(int type, IntPtr caller, int time, IntPtr info);
+        [PreserveSig] int RetryRejectedCall(IntPtr callee, int time, int type);
+        [PreserveSig] int MessagePending(IntPtr callee, int time, int type);
+    }
+    public class RetryFilter : IOleMessageFilter {
+        public static int Retries;
+        public static int Longest;
+        static RetryFilter current;
+        [DllImport("ole32.dll")] static extern int CoRegisterMessageFilter(IOleMessageFilter filter, out IOleMessageFilter old);
+        public static void Register() {
+            IOleMessageFilter old;
+            current = new RetryFilter();
+            Marshal.ThrowExceptionForHR(CoRegisterMessageFilter(current, out old));
+        }
+        int IOleMessageFilter.HandleInComingCall(int type, IntPtr caller, int time, IntPtr info) { return 0; }
+        // The time is that since the call began. Gives up after 20 s; 0 to 99 means at once.
+        int IOleMessageFilter.RetryRejectedCall(IntPtr callee, int time, int type) {
+            Retries++;
+            if (time > Longest) Longest = time;
+            if (time > 20000) return -1;
+            System.Threading.Thread.Sleep(5);
+            return 0;
+        }
+        int IOleMessageFilter.MessagePending(IntPtr callee, int time, int type) { return 2; }
+    }
+}
+'@
+[XllForge.RetryFilter]::Register()
+
 $RtdTrace = Join-Path $env:TEMP 'xllforge-rtd-trace.txt'
 $RtdOptions = 'HKCU:\Software\Microsoft\Office\16.0\Excel\Options'
 $RtdValue = 'RTDThrottleInterval'

@@ -177,7 +177,8 @@ try {
         $waiting = $app.WorksheetFunction.CountIf($sheet.Range('A1:A500'), '#N/A')
         Check '500 cells wait for their first value' ($waiting -eq 500 -and (Test-Rising 'B20')) "$waiting"
         Check 'the calculation is finished' ($app.CalculationState -eq 0 -and $app.Ready) "state $($app.CalculationState)"
-        $times = foreach ($i in 1..300) {
+        $retries = [XllForge.RetryFilter]::Retries
+        $times = foreach ($i in 1..2000) {
             $watch = [System.Diagnostics.Stopwatch]::StartNew()
             $sheet.Range('D1').Value2 = $i
             $sheet.Range('D2').Formula2 = "=D1*$i"
@@ -186,7 +187,8 @@ try {
             if ($result -ne $i * $i) { throw "D2 is $result instead of $($i * $i)" }
         }
         $max = ($times | Measure-Object -Maximum).Maximum
-        Check 'other programs can write, calculate and read' ($max -lt 1000) ('300 times, median {0:n1} ms, longest {1:n0} ms' -f (Get-Median $times), $max)
+        Check 'other programs can write, calculate and read' ($max -lt 1000) ('2000 times, median {0:n1} ms, longest {1:n0} ms, {2} of 6000 calls had to be tried again' -f
+            (Get-Median $times), $max, ([XllForge.RetryFilter]::Retries - $retries))
         $sheet.Range('D1:D9').ClearContents() | Out-Null
         $sheet.Range('D1').Select() | Out-Null
         [XllForge.Desktop]::Activate($app.Hwnd, $id)
