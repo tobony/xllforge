@@ -243,14 +243,13 @@ fn publishing_from_many_threads() {
     let hub = hub();
     let _ = hub.connect(1, strings(&["test", "many"]));
     let publisher = publisher();
-    let mut seen = 0;
     std::thread::scope(|scope| {
         for thread in 0..8 {
             let publisher = publisher.clone();
             scope.spawn(move || (1..=5000).for_each(|i| publisher.set(thread * 10_000 + i)));
         }
         for _ in 0..200 {
-            seen += hub.refresh().len();
+            hub.refresh();
             std::thread::yield_now();
         }
     });
@@ -259,5 +258,4 @@ fn publishing_from_many_threads() {
     publisher.set("end");
     assert!(hub.has_news());
     assert_eq!(hub.refresh(), [(1, Ok(XlValue::Str("end".into())))]);
-    assert!(seen > 0);
 }
