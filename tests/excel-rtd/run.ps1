@@ -127,10 +127,11 @@ try {
         foreach ($i in 1..60) { $seen["$(Get-Value 'A1')"] = 1; Start-Sleep -Milliseconds 50 }
         Check 'the interval of Excel limits the updates' ($seen.Count -le 4) "$($seen.Count) values in 3 s"
         $app.RTD.ThrottleInterval = 100
-        $sheet.Range('C1:C3').Formula2 = '=R.SEVERAL(3,50)'
+        $sheet.Range('C1').Formula2 = '=R.SEVERAL(3,50)'
         $sheet.Range('E1:F2').FormulaArray = '=R.TICK("array",50)'
         Start-Sleep -Milliseconds 700
-        Check 'array formulas' ((Test-Rising 'F2') -and (Test-Rising 'C1'))
+        Check 'an array formula' (Test-Rising 'F2') $sheet.Range('F2').Text
+        Check 'several topics in one formula' ((Test-Rising 'C3') -and (Get-Stats).Live -eq 5) "$($sheet.Range('C3').Text), $((Get-Stats).Live) topics"
     }
 
     Section 'sharing' {
